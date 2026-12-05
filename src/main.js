@@ -332,6 +332,7 @@ async function init() {
   let focusTGate = (FOCUS_DIST * 1.5) / curve.getLength()
   let viewMode = 'journey'
   let targetT = 0
+  let journeyRound = 0
   let autoScroll = false
   let analysisZoom = 18
   let viewYaw = 0
@@ -685,6 +686,7 @@ async function init() {
 
   function moveCameraToPathStart() {
     targetT = 0
+    journeyRound = 0
     setCamT(0)
     const position = curve.getPoint(0)
     gsap.killTweensOf(camPos)
@@ -705,6 +707,17 @@ async function init() {
     renderPeriodButtons()
     buildPlanesForPeriod(index)
     moveCameraToPathStart()
+  }
+
+  function advanceJourneyPeriod(direction) {
+    const total = collection.periods.length
+    const next = (currentPathIndex + direction + total) % total
+    if (next === currentPathIndex) return
+    currentPathIndex = next
+    curve = buildCurve(pathRaws[next])
+    focusTGate = (FOCUS_DIST * 1.5) / curve.getLength()
+    renderPeriodButtons()
+    buildPlanesForPeriod(next, { animate: true })
   }
 
   function selectViewMode(mode) {
@@ -913,6 +926,15 @@ async function init() {
         targetT += AUTO_T_PER_SEC * delta
         setCamT(targetT)
       }
+
+      const round = Math.floor(targetT)
+      if (round !== journeyRound) {
+        const direction = round > journeyRound ? 1 : -1
+        const steps = Math.abs(round - journeyRound)
+        for (let step = 0; step < steps; step++) advanceJourneyPeriod(direction)
+        journeyRound = round
+      }
+
       const t = ((1 - camProxy.t) % 1 + 1) % 1
       const pathPosition = curve.getPoint(t)
       if (!gsap.isTweening(camPos)) {
