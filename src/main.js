@@ -8,8 +8,12 @@ import { createIntro } from './intro.js'
 
 gsap.registerPlugin(Observer)
 
-const renderer = new THREE.WebGLRenderer({ antialias: true })
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+const IS_MOBILE = window.matchMedia('(max-width: 900px), (pointer: coarse)').matches
+const MOBILE_ZOOM = 0.75
+const renderer = new THREE.WebGLRenderer({ antialias: !IS_MOBILE, powerPreference: 'high-performance' })
+// On mobile, render at 75% scale: the view appears zoomed out and the GPU does
+// noticeably less work, which keeps the 3D field smooth on phones.
+renderer.setPixelRatio(IS_MOBILE ? MOBILE_ZOOM : Math.min(devicePixelRatio, 2))
 renderer.setSize(window.innerWidth, window.innerHeight)
 document.getElementById('canvas-container').appendChild(renderer.domElement)
 
@@ -293,11 +297,27 @@ async function init() {
     .map(target => ({ ...target, item: introItemByUrl.get(target.url) }))
     .filter(target => target.item)
 
+  const firstMondrianPeriod = groupByPeriod(collectionRows.mondrian, 'mondrian', COLLECTIONS.mondrian.periods)
+    .get(COLLECTIONS.mondrian.periods[0].key)
+  const firstMondrianJourneyLayout = buildJourneyLayout(
+    firstMondrianPeriod,
+    makeMondrianPaths(COLLECTIONS.mondrian.periods.length)[0],
+    COLLECTIONS.mondrian.imagePath
+  )
+  const introMondrianTargets = firstMondrianJourneyLayout
+    .map(target => ({ ...target, item: introItemByUrl.get(target.url) }))
+    .filter(target => target.item)
+
+  const isMobile = window.matchMedia('(max-width: 900px), (pointer: coarse)').matches
   const textureStore = createTextureStore({
-    maxConcurrent: 8,
-    anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()),
+    maxConcurrent: isMobile ? 4 : 8,
+    anisotropy: Math.min(isMobile ? 4 : 8, renderer.capabilities.getMaxAnisotropy()),
+    // Cap decoded textures so mobile GPUs don't run out of memory. A single
+    // period is well under this, so the active view is never evicted mid-use.
+    maxTextures: isMobile ? 320 : 1024,
   })
 
+  let selectedIntroCollection = 'vangogh'
   // The intro is a self-contained scene that runs on the shared renderer.
   // Its textures stay in the store, so the journey starts with a warm cache.
   const intro = createIntro({
@@ -305,8 +325,14 @@ async function init() {
     items: introItems,
     textureStore,
     journeyTargets: introJourneyTargets,
+    defaultCollection: 'vangogh',
+    onCollectionChange(key) {
+      selectedIntroCollection = key
+      intro.setJourneyTargets(key === 'mondrian' ? introMondrianTargets : introJourneyTargets)
+    },
   })
   await intro.start()
+  selectedIntroCollection = intro.getSelectedCollection?.() || selectedIntroCollection
 
   document.body.classList.remove('intro-active')
   document.body.classList.add('journey-active')
@@ -343,9 +369,13 @@ async function init() {
 
   function getTexture(filename) {
     const url = `${collection.imagePath}${filename}`
-    if (textureCache.has(url)) return textureCache.get(url)
+    const cached = textureCache.get(url)
+    // The store may have evicted (and disposed) this texture to bound memory on
+    // mobile. Re-request a fresh one when the cached reference is stale.
+    const live = textureStore.get(url)
+    if (cached && live && live.state === 'loaded' && live.texture === cached) return cached
     const entry = textureStore.request(url)
-    textureCache.set(url, entry.texture)
+    if (entry.texture) textureCache.set(url, entry.texture)
     return entry.texture
   }
 
@@ -822,6 +852,9 @@ async function init() {
   updateArtistHud()
   renderPeriodButtons()
   buildPlanesForPeriod(0, { animate: false })
+  if (selectedIntroCollection !== collectionKey) {
+    selectCollection(selectedIntroCollection)
+  }
 
   const SENSITIVITY = 0.8 / (window.innerHeight * 4)
   const AUTO_SCROLL_DURATION = 10
@@ -914,8 +947,14 @@ async function init() {
   })
 
   let lastTime = performance.now()
+  let rafId = 0
+  let paused = false
   function animate() {
-    requestAnimationFrame(animate)
+    rafId = requestAnimationFrame(animate)
+    if (paused) {
+      lastTime = performance.now()
+      return
+    }
 
     const now = performance.now()
     const delta = (now - lastTime) / 1000
@@ -987,6 +1026,34 @@ async function init() {
 
   animate()
 
+  // Pause rendering when the tab is hidden or the GPU context is lost. Mobile
+  // browsers aggressively background tabs and mobile GPUs lose context under
+  // memory pressure; without this the scene either drains battery or shows a
+  // permanently blank canvas.
+  function setPaused(value) {
+    if (paused === value) return
+    paused = value
+    lastTime = performance.now()
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    setPaused(document.hidden)
+  })
+
+  renderer.domElement.addEventListener('webglcontextlost', event => {
+    // Prevent the default so the browser attempts to restore the context.
+    event.preventDefault()
+    setPaused(true)
+  })
+
+  renderer.domElement.addEventListener('webglcontextrestored', () => {
+    // Textures/geometries are re-uploaded lazily by three.js on next render.
+    setPaused(false)
+  })
+
+  window.addEventListener('pagehide', () => setPaused(true))
+  window.addEventListener('pageshow', () => setPaused(document.hidden))
+
 }
 
 init().catch(error => {
@@ -1000,10 +1067,24 @@ init().catch(error => {
   message.hidden = false
 })
 
-window.addEventListener('resize', () => {
+let resizeRaf = 0
+function applyResize() {
+  resizeRaf = 0
   const w = window.innerWidth
   const h = window.innerHeight
+  if (w === 0 || h === 0) return
+  // Keep the mobile 75% render scale consistent across resizes/orientation.
+  renderer.setPixelRatio(IS_MOBILE ? MOBILE_ZOOM : Math.min(devicePixelRatio, 2))
+  renderer.setSize(w, h, false)
   camera.aspect = w / h
   camera.updateProjectionMatrix()
-  renderer.setSize(w, h)
+}
+window.addEventListener('resize', () => {
+  // Coalesce the burst of resize events (notably mobile orientation changes).
+  if (resizeRaf) return
+  resizeRaf = requestAnimationFrame(applyResize)
+}, { passive: true })
+window.addEventListener('orientationchange', () => {
+  if (resizeRaf) cancelAnimationFrame(resizeRaf)
+  resizeRaf = requestAnimationFrame(applyResize)
 })

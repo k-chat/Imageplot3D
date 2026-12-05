@@ -5,13 +5,42 @@ import * as THREE from 'three'
  * instances. The intro and the journey both read from the same store, so an
  * artwork only ever travels over the network once.
  */
-export function createTextureStore({ maxConcurrent = 6, anisotropy = 4 } = {}) {
+export function createTextureStore({ maxConcurrent = 6, anisotropy = 4, maxTextures = 512 } = {}) {
   const imageLoader = new THREE.ImageLoader()
   const entries = new Map()
   const queue = []
+  // Track load order so we can evict the least-recently-used textures when the
+  // cache grows past `maxTextures`. Mobile GPUs have far less memory, so this
+  // keeps the store from holding hundreds of decoded images indefinitely.
+  const loadOrder = []
   let active = 0
   let loadedCount = 0
   let failedCount = 0
+
+  function touch(url) {
+    const index = loadOrder.indexOf(url)
+    if (index !== -1) loadOrder.splice(index, 1)
+    loadOrder.push(url)
+  }
+
+  function disposeEntry(entry) {
+    entry.texture.dispose()
+    entry.listeners.clear()
+    // Keep the entry resolvable for late callers, but mark it disposed so a new
+    // request re-queues a fresh texture instead of reusing a dead one.
+    entry.state = 'disposed'
+    entry.texture = null
+  }
+
+  function evict() {
+    while (loadOrder.length > maxTextures) {
+      const url = loadOrder.shift()
+      const entry = entries.get(url)
+      if (!entry || entry.state !== 'loaded') continue
+      disposeEntry(entry)
+      entries.delete(url)
+    }
+  }
 
   function pump() {
     while (active < maxConcurrent && queue.length > 0) {
@@ -32,6 +61,8 @@ export function createTextureStore({ maxConcurrent = 6, anisotropy = 4 } = {}) {
           entry.texture.image = image
           entry.texture.needsUpdate = true
           entry.state = 'loaded'
+          touch(job.url)
+          evict()
           entry.resolve(entry.texture)
           for (const listener of entry.listeners) {
             try {
@@ -58,6 +89,12 @@ export function createTextureStore({ maxConcurrent = 6, anisotropy = 4 } = {}) {
 
   function request(url, { priority = 0, onLoad } = {}) {
     let entry = entries.get(url)
+
+    // A previously evicted (disposed) entry must be recreated from scratch.
+    if (entry && entry.state === 'disposed') {
+      entries.delete(url)
+      entry = null
+    }
 
     if (!entry) {
       const texture = new THREE.Texture()

@@ -13,14 +13,6 @@ const LOAD_RADIUS = 20
 const MAX_CACHED_CHUNKS = 96
 const CHUNK_RADIUS_XY = 2
 const CHUNK_RADIUS_Z = 1
-const CHUNK_OFFSETS = []
-for (let dz = -CHUNK_RADIUS_Z; dz <= CHUNK_RADIUS_Z; dz++) {
-  for (let dy = -CHUNK_RADIUS_XY; dy <= CHUNK_RADIUS_XY; dy++) {
-    for (let dx = -CHUNK_RADIUS_XY; dx <= CHUNK_RADIUS_XY; dx++) {
-      CHUNK_OFFSETS.push({ dx, dy, dz })
-    }
-  }
-}
 
 const clamp = THREE.MathUtils.clamp
 const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(FOV / 2))
@@ -70,7 +62,27 @@ function readPointers(pointers) {
  * Grid arrangement cues: deterministic 3D chunks around the camera, with planes
  * placed at seeded-random positions within each chunk (see Introduction.md).
  */
-export function createIntro({ renderer, items, textureStore, journeyTargets = [] }) {
+export function createIntro({ renderer, items, textureStore, journeyTargets = [], defaultCollection = 'vangogh', onCollectionChange }) {
+  let activeJourneyTargets = journeyTargets
+
+  // Mobile GPUs have far less memory and bandwidth. Shrink the working set:
+  // fewer chunk layers, fewer planes per chunk, a tighter load radius, and a
+  // smaller cache cap so the intro stays smooth instead of stalling/OOM-ing.
+  const isMobile = window.matchMedia('(max-width: 900px), (pointer: coarse)').matches
+  const chunkRadiusXY = isMobile ? 1 : CHUNK_RADIUS_XY
+  const chunkRadiusZ = isMobile ? 0 : CHUNK_RADIUS_Z
+  const planesPerChunk = isMobile ? 4 : PLANES_PER_CHUNK
+  const loadRadius = isMobile ? 14 : LOAD_RADIUS
+  const maxCachedChunks = isMobile ? 40 : MAX_CACHED_CHUNKS
+  const chunkOffsets = []
+  for (let dz = -chunkRadiusZ; dz <= chunkRadiusZ; dz++) {
+    for (let dy = -chunkRadiusXY; dy <= chunkRadiusXY; dy++) {
+      for (let dx = -chunkRadiusXY; dx <= chunkRadiusXY; dx++) {
+        chunkOffsets.push({ dx, dy, dz })
+      }
+    }
+  }
+
   const canvas = renderer.domElement
   const loadingScreen = document.getElementById('loading-screen')
   const loadingFill = document.getElementById('loading-fill')
@@ -79,6 +91,8 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
   const loadingTrack = document.querySelector('.loading-track')
   const introUI = document.getElementById('intro-ui')
   const enterButton = document.getElementById('intro-enter')
+  const artistButtons = [...document.querySelectorAll('.intro-artist-btn[data-collection]')]
+  const introSub = document.getElementById('intro-sub')
 
   const scene = new THREE.Scene()
   scene.background = new THREE.Color(PAPER)
@@ -122,6 +136,8 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
   let entering = false
   let disposed = false
   let resolveEnter = null
+  let selectedCollection = null
+  let itemPool = items
 
   const enterPromise = new Promise(resolve => {
     resolveEnter = resolve
@@ -199,9 +215,10 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
     const seed = Math.floor(hash(cx, cy, cz, 0, 17) * 1_000_000)
     const random = seededRandom(seed)
 
-    for (let i = 0; i < PLANES_PER_CHUNK; i++) {
-      const itemIndex = Math.floor(random() * items.length) % items.length
-      const item = items[itemIndex]
+    for (let i = 0; i < planesPerChunk; i++) {
+      const source = itemPool.length > 0 ? itemPool : items
+      const itemIndex = Math.floor(random() * source.length) % source.length
+      const item = source[itemIndex]
       if (!item) continue
 
       const x = cx * CHUNK_SIZE + random() * CHUNK_SIZE
@@ -221,13 +238,13 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
 
     // The origin chunk holds the 9 journey-target tiles in a structured 3x3
     // arrangement so they can form the opening chronological path on handoff.
-    if (cx === 0 && cy === 0 && cz === 0 && journeyTargets.length > 0) {
+    if (cx === 0 && cy === 0 && cz === 0 && activeJourneyTargets.length > 0) {
       const gridCells = 3
       const gridCell = CHUNK_SIZE / gridCells
       for (let row = 0; row < gridCells; row++) {
         for (let col = 0; col < gridCells; col++) {
           const journeyIndex = row * gridCells + col
-          const journeyTarget = journeyTargets[journeyIndex]
+          const journeyTarget = activeJourneyTargets[journeyIndex]
           if (!journeyTarget?.item) continue
 
           const jitterX = (hash(0, 0, 0, journeyIndex, 41) - 0.5) * 0.28
@@ -295,7 +312,7 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
 
     const needed = new Set()
 
-    for (const offset of CHUNK_OFFSETS) {
+    for (const offset of chunkOffsets) {
       const ncx = cx + offset.dx
       const ncy = cy + offset.dy
       const ncz = cz + offset.dz
@@ -320,7 +337,7 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
     activeKeys.clear()
     for (const key of needed) activeKeys.add(key)
 
-    if (chunks.size > MAX_CACHED_CHUNKS) {
+    if (chunks.size > maxCachedChunks) {
       const removable = [...chunks.entries()]
         .filter(([key]) => !needed.has(key))
         .sort(([, a], [, b]) => {
@@ -329,7 +346,7 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
           return db - da
         })
 
-      while (chunks.size > MAX_CACHED_CHUNKS && removable.length > 0) {
+      while (chunks.size > maxCachedChunks && removable.length > 0) {
         const [key] = removable.shift()
         disposeChunk(key)
       }
@@ -385,7 +402,7 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
   function requestTileIfNear(tile) {
     if (tile.requested || tile.disposed) return
     const distance = Math.hypot(tile.x - view.x, tile.y - view.y, tile.z - (view.zoom - 14))
-    const radius = Math.min(LOAD_RADIUS, view.zoom * 1.35)
+    const radius = Math.min(loadRadius, view.zoom * 1.35)
     if (distance <= radius) requestTile(tile)
   }
 
@@ -410,7 +427,7 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
 
       group.visible = true
       for (const tile of group.userData.tiles) {
-        if (tile.disposed) continue
+        if (tile.disposed || tile.filteredOut) continue
         const distance = Math.hypot(tile.x - view.x, tile.y - view.y)
         const depthDistance = Math.abs(tile.z - (view.zoom - 14))
         tile.group.visible = distance <= cullRadius && depthDistance <= 34
@@ -423,7 +440,7 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
       const group = chunks.get(key)
       if (!group || !group.visible) continue
       for (const tile of group.userData.tiles) {
-        if (tile.disposed || !tile.hasTexture || tile.fade >= 1) continue
+        if (tile.disposed || tile.filteredOut || !tile.hasTexture || tile.fade >= 1) continue
         // Depth-aware fade: tiles closer to the focus plane appear sooner.
         const depthDistance = Math.abs(tile.z - (view.zoom - 14))
         const depthFactor = 1 - clamp((depthDistance - 8) / 28, 0, 0.45)
@@ -583,6 +600,66 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
     pointerTarget.y = 0
   }
 
+  function setSelectedCollection(collectionKey) {
+    if (entering || disposed) return
+    const changed = selectedCollection !== collectionKey
+    selectedCollection = collectionKey
+    itemPool = items.filter(item => item.collectionKey === collectionKey)
+    if (itemPool.length === 0) itemPool = items
+
+    for (const button of artistButtons) {
+      const active = button.dataset.collection === collectionKey
+      button.classList.toggle('active', active)
+      button.classList.toggle('dimmed', !active)
+      button.setAttribute('aria-pressed', String(active))
+    }
+
+    if (introSub) {
+      introSub.textContent = collectionKey === 'mondrian'
+        ? 'Mondrian selected. Drift through the field, then enter the journey.'
+        : 'Vincent van Gogh selected. Drift through the field, then enter the journey.'
+    }
+
+    const label = enterButton.querySelector('span')
+    if (label) label.textContent = collectionKey === 'mondrian' ? "Enter Mondrian's journey" : "Enter Vincent's journey"
+
+    if (changed) {
+      for (const group of chunks.values()) {
+        for (const tile of group.userData.tiles) {
+          if (tile.disposed || tile.filteredOut) continue
+          if (tile.item.collectionKey !== collectionKey) {
+            tile.filteredOut = true
+            const lift = 18 + Math.random() * 18
+            gsap.to(tile.group.position, {
+              y: tile.group.position.y + lift,
+              duration: 1.1 + Math.random() * 0.5,
+              ease: 'power2.in',
+              overwrite: true,
+            })
+            gsap.to(tile.material, {
+              opacity: 0,
+              duration: 0.9,
+              ease: 'power2.in',
+              overwrite: true,
+              onComplete: () => {
+                tile.disposed = true
+                tile.group.visible = false
+              },
+            })
+          }
+        }
+      }
+    }
+
+    onCollectionChange?.(collectionKey)
+  }
+
+  function onArtistClick(event) {
+    const button = event.currentTarget
+    const collectionKey = button.dataset.collection
+    if (collectionKey) setSelectedCollection(collectionKey)
+  }
+
   function bindEvents() {
     canvas.addEventListener('pointerdown', onPointerDown)
     canvas.addEventListener('pointermove', onPointerMove)
@@ -595,6 +672,7 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
     window.addEventListener('blur', onBlur)
     window.addEventListener('resize', resize)
     enterButton.addEventListener('click', enter)
+    for (const button of artistButtons) button.addEventListener('click', onArtistClick)
   }
 
   function unbindEvents() {
@@ -609,6 +687,7 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
     window.removeEventListener('blur', onBlur)
     window.removeEventListener('resize', resize)
     enterButton.removeEventListener('click', enter)
+    for (const button of artistButtons) button.removeEventListener('click', onArtistClick)
   }
 
   function update(delta) {
@@ -649,6 +728,13 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
     if (disposed) return
     raf = requestAnimationFrame(frame)
 
+    // Skip rendering while the tab is hidden to save battery and avoid a huge
+    // delta jump on return (mobile browsers throttle rAF heavily when hidden).
+    if (document.hidden) {
+      lastFrame = now
+      return
+    }
+
     const delta = Math.min(0.05, (now - lastFrame) / 1000 || 0)
     lastFrame = now
 
@@ -666,11 +752,19 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
   }
 
   function collectPreloadEntries() {
-    // Preload every artwork so the gallery feels seamless once it opens.
+    // Preload artworks before opening. On mobile, cap the preload for stability.
+    const isMobile = window.matchMedia('(max-width: 900px), (pointer: coarse)').matches
+    const maxPreload = isMobile ? 180 : items.length
     const unique = new Map()
-    for (const item of items) {
+    const ordered = [...items].sort((a, b) => {
+      const aSel = a.collectionKey === (selectedCollection || defaultCollection) ? 0 : 1
+      const bSel = b.collectionKey === (selectedCollection || defaultCollection) ? 0 : 1
+      return aSel - bSel
+    })
+    for (const item of ordered) {
       if (!item?.url || unique.has(item.url)) continue
       unique.set(item.url, textureStore.request(item.url, { priority: unique.size }))
+      if (unique.size >= maxPreload) break
     }
     return [...unique.values()]
   }
@@ -741,7 +835,7 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
     }
 
     const targets = new Map(
-      journeyTargets.map(target => [target.url, target])
+      activeJourneyTargets.map(target => [target.url, target])
     )
     const claimedTargets = new Set()
     const timeline = gsap.timeline({
@@ -854,5 +948,13 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
     dispose()
   }
 
-  return { start }
+  return {
+    start,
+    getSelectedCollection() {
+      return selectedCollection || defaultCollection
+    },
+    setJourneyTargets(targets) {
+      activeJourneyTargets = Array.isArray(targets) ? targets : []
+    },
+  }
 }

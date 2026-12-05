@@ -12,20 +12,25 @@
   --glass: rgba(246, 243, 238, 0.62);
 }
 
+html,
 body { 
-  width: 100vw; 
+  width: 100%; 
+  min-height: 100%;
   font-family: "DM Sans", system-ui, -apple-system, sans-serif;
   color: var(--ink);
   background: var(--paper);
   overflow: hidden;
+  overscroll-behavior: none;
 }
 
 #canvas-container {
   position: fixed; 
-  top: 0; 
-  left: 0; 
-  width: 100vw; 
-  height: 100vh;
+  inset: 0;
+  width: 100%; 
+  height: 100%;
+  /* Dynamic viewport height keeps the canvas sized correctly as the mobile
+     browser's address bar shows/hides (100% of a fixed element can overflow). */
+  height: 100dvh;
 }
 
 /* White fade covering the HUD, ending just below #projection-note */
@@ -245,6 +250,65 @@ body.intro-active canvas:active {
   font-weight: 300;
   letter-spacing: -0.055em;
   line-height: 0.94;
+}
+
+.intro-title-select {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.08em;
+  flex-wrap: wrap;
+}
+
+.intro-artist-btn {
+  padding: 0.05em 0.08em;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+  position: relative;
+  transition: color 0.25s ease, opacity 0.25s ease, transform 0.25s ease;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.intro-artist-btn::after {
+  content: '';
+  position: absolute;
+  left: 0.02em;
+  right: 0.02em;
+  bottom: -0.06em;
+  height: 1px;
+  background: currentColor;
+  transform: scaleX(0.2);
+  opacity: 0;
+  transition: transform 0.3s ease, opacity 0.3s ease;
+}
+
+.intro-artist-btn:hover,
+.intro-artist-btn:focus-visible {
+  transform: translateY(-2px);
+}
+
+.intro-artist-btn:hover::after,
+.intro-artist-btn:focus-visible::after,
+.intro-artist-btn.active::after {
+  transform: scaleX(1);
+  opacity: 0.5;
+}
+
+.intro-artist-btn.active {
+  color: var(--ink);
+}
+
+.intro-artist-btn.dimmed {
+  opacity: 0.35;
 }
 
 .intro-amp {
@@ -734,4 +798,59 @@ body.intro-active canvas:active {
 /* Keep error messages above the intro and handoff overlays. */
 .app-error {
   z-index: 100;
+}
+
+/* ── Mobile refinements ─────────────────────────────────────────────────── */
+
+/* Coarse pointers (touch) get larger hit targets so controls are tappable
+   without zooming the page, and respect device safe-area insets. */
+@media (pointer: coarse) {
+  .collection-btn,
+  .mode-btn {
+    min-height: 2.25rem;
+    padding: 0.5rem 0.85rem;
+    font-size: 0.72rem;
+  }
+
+  .collection-switcher {
+    gap: 0.5rem;
+  }
+
+  .scroll-toggle {
+    min-height: 2.75rem;
+    padding: 0.7rem 1.6rem;
+  }
+
+  .path-btn {
+    min-height: 2.5rem;
+    padding: 0.6rem 0.8rem;
+  }
+
+  .intro-enter {
+    min-height: 2.9rem;
+  }
+
+  .btns-container {
+    left: max(0.75rem, env(safe-area-inset-left));
+    bottom: max(4.5rem, calc(env(safe-area-inset-bottom) + 3.5rem));
+  }
+
+  .scroll-toggle {
+    bottom: max(1rem, env(safe-area-inset-bottom));
+  }
+
+  .hud-top {
+    padding-top: max(1rem, env(safe-area-inset-top));
+    padding-left: max(1rem, env(safe-area-inset-left));
+    padding-right: max(1rem, env(safe-area-inset-right));
+  }
+
+  .intro-brand {
+    top: max(1rem, env(safe-area-inset-top));
+    left: max(1rem, env(safe-area-inset-left));
+  }
+
+  .intro-enter {
+    bottom: max(1.25rem, env(safe-area-inset-bottom));
+  }
 }

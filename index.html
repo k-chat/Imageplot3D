@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>ImagePlot 3D — Van Gogh &amp; Mondrian</title>
     <meta name="description" content="Explore Van Gogh and Mondrian image collections in an immersive 3D gallery with PCA, t-SNE, and UMAP arrangements.">
     <link rel="icon" href="data:,">
@@ -39,10 +39,13 @@
       </div>
       <div class="intro-copy">
         <p class="intro-kicker">An infinite archive, arranged by eye</p>
-        <h1 class="intro-title">Van Gogh <span class="intro-amp">&amp;</span> Mondrian</h1>
-        <p class="intro-sub">
-          Drift through a boundless field of paintings. Every work is a doorway —
-          begin anywhere, then follow the chronology into the journey.
+        <h1 class="intro-title intro-title-select" aria-label="Choose an artist">
+          <button type="button" class="intro-artist-btn" data-collection="vangogh" aria-pressed="false">Vincent</button>
+          <span class="intro-amp">&amp;</span>
+          <button type="button" class="intro-artist-btn" data-collection="mondrian" aria-pressed="false">Mondrian</button>
+        </h1>
+        <p class="intro-sub" id="intro-sub">
+          Choose an artist to begin. Drift through a boundless field of paintings, then follow the chronology into the journey.
         </p>
       </div>
       <div class="intro-help">
@@ -52,7 +55,7 @@
         <span><kbd>Q</kbd><kbd>E</kbd> up / down</span>
       </div>
       <button id="intro-enter" class="intro-enter" type="button">
-        <span>Enter the journey</span>
+        <span>Enter Vincent's journey</span>
         <span class="intro-enter-arrow" aria-hidden="true">→</span>
       </button>
     </section>
