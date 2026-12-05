@@ -1,40 +1,46 @@
-# Scroll-Driven 3D Gallery Using a Blender Camera Path with Three.js and GSAP
+# ImagePlot 3D — Van Gogh & Mondrian
 
-Build an immersive 3D gallery where the camera travels along a Blender curve, with a dynamic focus effect on the images.
+An immersive 3D gallery for exploring Van Gogh and Mondrian collections in the browser. Browse 904 works in an endless, depth-layered field, follow a scroll-driven chronological journey, or rearrange the collection by visual features using PCA, t-SNE, and UMAP projections.
 
-![Featured Image](https://tympanus.net/codrops/wp-content/uploads/2026/07/curvegallery_cover.png)
+**Live demo:** https://k-chat.github.io/Imageplot3D/
 
-[Article on Codrops](https://tympanus.net/codrops/?p=117076)
+## Features
 
-[Demo](https://tympanus.net/Tutorials/CurveGallery/)
+- **Endless intro gallery** — a pannable/zoomable 3D field of artworks with depth, parallax, and on-demand texture streaming.
+- **Journey mode** — a scroll-driven chronological path through the collection.
+- **Projection views** — arrange works by image/data features using **PCA**, **t-SNE**, and **UMAP**.
+- **Two collections** — Van Gogh (776 works) and Mondrian (128 works), with period/era grouping.
+- **Built with** Three.js, GSAP, and Vite.
 
-## Installation
+## Controls
+
+- **Drag** to pan, **scroll / pinch** to zoom
+- **W / A / S / D** to move, **Q / E** to move up/down
+- **Enter** (or “Enter the journey”) to transition from the intro into the journey
+
+## Getting started
 
 ```bash
 npm install
 npm run dev
 ```
 
-## Introduction scene
+## Build
 
-The app opens on a loading screen and an endless, depth-layered field of Van
-Gogh and Mondrian works before flowing into the scroll-driven journey.
+```bash
+npm run build
+npm run preview
+```
 
-- **Drag** to pan, **pinch / scroll** to zoom.
-- **WASD** to move, **Q / E** to move up and down (zoom).
-- Artwork sits at varied depths, adding perspective and parallax as you explore.
-- Textures stream in on demand with a progress indicator; the same texture store
-  is reused by the journey.
-- Chunks are created around the viewport, cached, and distance-culled.
-- Press **Enter** or use **Enter the journey** to watch the visible works form
-  the opening chronological path, without an opaque screen cut.
+## Deploy (GitHub Pages)
+
+This repo includes a GitHub Actions workflow (`.github/workflows/deploy.yml`) that builds and deploys the site to GitHub Pages on pushes to `main`.
+
+1. Push to `main`.
+2. In **Settings → Pages → Build and deployment**, set **Source** to **GitHub Actions**.
+3. The site will be published at your GitHub Pages URL.
 
 ## Credits
 
-Inspiration : https://www.cosmos.so/e/780940495
-
-## Misc
-
-Follow Gaspard: [X](https://x.com/gasphedde), [LinkedIn](https://www.linkedin.com/in/gaspardhedde/), [GitHub](https://github.com/gaspoorf/)
-
-Follow Codrops: [X](http://www.x.com/codrops), [LinkedIn](https://www.linkedin.com/company/codrops/), [Instagram](https://www.instagram.com/codropsss/), [Facebook](https://www.facebook.com/codrops), [GitHub](https://github.com/codrops)
+- Built on top of/ inspired by the Codrops tutorial: [Scroll-Driven 3D Gallery Using a Blender Camera Path with Three.js and GSAP](https://tympanus.net/codrops/?p=117076).
+- 3D/gallery stack: [Three.js](https://threejs.org/) and [GSAP](https://gsap.com/).
