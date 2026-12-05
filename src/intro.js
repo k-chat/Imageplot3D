@@ -11,8 +11,6 @@ const MIN_ZOOM = 6.5
 const MAX_ZOOM = 34
 const LOAD_RADIUS = 20
 const MAX_CACHED_CHUNKS = 96
-const PRELOAD_COUNT = 36
-const PRELOAD_TIMEOUT = 12000
 const CHUNK_RADIUS_XY = 2
 const CHUNK_RADIUS_Z = 1
 const CHUNK_OFFSETS = []
@@ -664,50 +662,22 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
     loadingPercent.textContent = `${percent}%`
     loadingTrack?.setAttribute('aria-valuenow', String(percent))
     loadingLabel.textContent =
-      done >= total ? 'Ready to enter' : `${done} / ${total} artworks ready`
+      done >= total ? 'All artworks ready' : `Loading artworks ${done} / ${total}`
   }
 
-  function collectPreloadTiles() {
-    const tiles = []
-    for (const key of activeKeys) {
-      const group = chunks.get(key)
-      if (!group) continue
-      for (const tile of group.userData.tiles) tiles.push(tile)
-    }
-
-    tiles.sort((a, b) => {
-      const da = (a.x - view.x) ** 2 + (a.y - view.y) ** 2 + (a.z - (view.zoom - 14)) ** 2
-      const db = (b.x - view.x) ** 2 + (b.y - view.y) ** 2 + (b.z - (view.zoom - 14)) ** 2
-      return da - db
-    })
-
+  function collectPreloadEntries() {
+    // Preload every artwork so the gallery feels seamless once it opens.
     const unique = new Map()
-    const journeyTiles = []
-    for (const key of activeKeys) {
-      const group = chunks.get(key)
-      if (!group) continue
-      for (const tile of group.userData.tiles) {
-        if (tile.journeyTarget) journeyTiles.push(tile)
-      }
-    }
-    journeyTiles.sort((a, b) => a.journeyTarget.index - b.journeyTarget.index)
-    for (const tile of journeyTiles) {
-      if (unique.size >= PRELOAD_COUNT) break
-      if (!unique.has(tile.item.url)) unique.set(tile.item.url, requestTile(tile))
-    }
-
-    for (const tile of tiles) {
-      if (unique.size >= PRELOAD_COUNT) break
-      if (!unique.has(tile.item.url)) {
-        unique.set(tile.item.url, requestTile(tile))
-      }
+    for (const item of items) {
+      if (!item?.url || unique.has(item.url)) continue
+      unique.set(item.url, textureStore.request(item.url, { priority: unique.size }))
     }
     return [...unique.values()]
   }
 
   async function preloadNearest() {
     refreshChunks(true)
-    const entries = collectPreloadTiles()
+    const entries = collectPreloadEntries()
 
     if (entries.length === 0) {
       showProgress(1, 1)
@@ -715,23 +685,14 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
     }
 
     let done = 0
-    let settled = false
     showProgress(0, entries.length)
 
     const step = () => {
-      if (settled) return
       done += 1
       showProgress(done, entries.length)
     }
 
-    const allLoaded = Promise.all(
-      entries.map(entry => entry.promise.then(step, step))
-    )
-
-    await Promise.race([allLoaded, delay(PRELOAD_TIMEOUT)])
-
-    settled = true
-    showProgress(entries.length, entries.length)
+    await Promise.all(entries.map(entry => entry.promise.then(step, step)))
   }
 
   async function reveal() {

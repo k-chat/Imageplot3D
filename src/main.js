@@ -294,7 +294,7 @@ async function init() {
     .filter(target => target.item)
 
   const textureStore = createTextureStore({
-    maxConcurrent: 6,
+    maxConcurrent: 8,
     anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()),
   })
 
