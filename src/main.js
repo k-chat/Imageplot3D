@@ -53,8 +53,8 @@ const COLLECTIONS = {
   },
   mondrian: {
     name: 'Piet Mondrian',
-    imagePath: '/img/mondrian/',
-    dataPath: '/data/mondrian_data_2026.txt',
+    imagePath: `${BASE}img/mondrian/`,
+    dataPath: `${BASE}data/mondrian_data_2026.txt`,
     featureFields: ['year', 'brightness_median', 'saturation_median', 'hue_median'],
     featureNames: 'year, brightness, saturation, and hue',
     periods: [
@@ -265,7 +265,7 @@ async function init() {
   }
 
   const [vanGoghPaths, vanGoghText, mondrianText] = await Promise.all([
-    Promise.all(['path1', 'path2', 'path3', 'path4', 'path5'].map(name => fetchJson(`/paths/${name}.json`))),
+    Promise.all(['path1', 'path2', 'path3', 'path4', 'path5'].map(name => fetchJson(`${BASE}paths/${name}.json`))),
     fetchText(COLLECTIONS.vangogh.dataPath),
     fetchText(COLLECTIONS.mondrian.dataPath),
   ])
