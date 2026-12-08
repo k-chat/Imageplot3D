@@ -5,6 +5,7 @@ import { Observer } from 'gsap/Observer'
 import { projectRows } from './projections.js'
 import { createTextureStore } from './texture-store.js'
 import { createIntro } from './intro.js'
+import { createDetailsPanel } from './details.js'
 
 gsap.registerPlugin(Observer)
 
@@ -22,6 +23,68 @@ scene.background = new THREE.Color(0xf6f3ee)
 scene.fog = new THREE.Fog(0xf6f3ee, 10, 42)
 
 const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 200)
+const textureFrustum = new THREE.Frustum()
+const textureProjectionView = new THREE.Matrix4()
+
+const analysisAxes = new THREE.Group()
+const analysisGrid = new THREE.GridHelper(16, 8, 0x7d827e, 0x747975)
+analysisGrid.rotation.x = Math.PI / 2
+analysisGrid.position.z = -7.55
+analysisGrid.material.transparent = true
+analysisGrid.material.opacity = 0.28
+analysisGrid.material.depthWrite = false
+analysisAxes.add(analysisGrid)
+
+const axisGeometry = new THREE.BufferGeometry()
+axisGeometry.setFromPoints([
+  new THREE.Vector3(-8, 0, -7.5),
+  new THREE.Vector3(8, 0, -7.5),
+  new THREE.Vector3(0, -8, -7.5),
+  new THREE.Vector3(0, 8, -7.5),
+  new THREE.Vector3(0, 0, -15.5),
+  new THREE.Vector3(0, 0, 0.5),
+])
+analysisAxes.add(new THREE.LineSegments(
+  axisGeometry,
+  new THREE.LineBasicMaterial({ color: 0xaaa79f, transparent: true, opacity: 0.48 })
+))
+scene.add(analysisAxes)
+analysisAxes.visible = false
+
+const particleMaterial = new THREE.ShaderMaterial({
+  uniforms: {
+    viewportHeight: { value: window.innerHeight * renderer.getPixelRatio() },
+    uOpacity: { value: 0 },
+  },
+  transparent: true,
+  depthWrite: false,
+  vertexColors: true,
+  vertexShader: `
+    attribute float size;
+    varying vec3 vColor;
+    uniform float viewportHeight;
+    void main() {
+      vColor = color;
+      vec4 viewPosition = modelViewMatrix * vec4(position, 1.0);
+      gl_Position = projectionMatrix * viewPosition;
+      gl_PointSize = size * viewportHeight * 0.8660254 / max(-viewPosition.z, 1.0);
+    }
+  `,
+  fragmentShader: `
+    varying vec3 vColor;
+    uniform float uOpacity;
+    void main() {
+      vec2 offset = gl_PointCoord - vec2(0.5);
+      float alpha = exp(-dot(offset, offset) * 30.0) * 0.4 * uOpacity;
+      if (alpha < 0.008) discard;
+      gl_FragColor = vec4(vColor, alpha);
+    }
+  `,
+})
+const analysisParticles = new THREE.Points(new THREE.BufferGeometry(), particleMaterial)
+analysisParticles.renderOrder = -1
+analysisParticles.visible = false
+scene.add(analysisParticles)
 
 const SCALE = 16
 const CAM_Z = 10
@@ -42,6 +105,7 @@ const BASE = import.meta.env.BASE_URL
 
 const COLLECTIONS = {
   vangogh: {
+    key: 'vangogh',
     name: 'Vincent van Gogh',
     imagePath: `${BASE}img/vangogh/`,
     dataPath: `${BASE}data/van_gogh_data_2026.txt`,
@@ -56,6 +120,7 @@ const COLLECTIONS = {
     ],
   },
   mondrian: {
+    key: 'mondrian',
     name: 'Piet Mondrian',
     imagePath: `${BASE}img/mondrian/`,
     dataPath: `${BASE}data/mondrian_data_2026.txt`,
@@ -194,6 +259,120 @@ function tintForItem(collectionKey, row) {
   return `#${color.getHexString()}`
 }
 
+function saturationColor(row) {
+  const saturation = Number.parseFloat(row.Saturation_Median ?? row.saturation_median)
+  const t = THREE.MathUtils.clamp((Number.isFinite(saturation) ? saturation : 128) / 255, 0, 1)
+  const stops = [
+    [35, 91, 177],
+    [67, 190, 160],
+    [236, 171, 67],
+    [246, 220, 74],
+  ]
+  const scaled = t * (stops.length - 1)
+  const index = Math.min(stops.length - 2, Math.floor(scaled))
+  const local = scaled - index
+  const channels = stops[index].map((channel, i) =>
+    (channel + (stops[index + 1][i] - channel) * local) / 255
+  )
+  return new THREE.Color().setRGB(...channels, THREE.SRGBColorSpace)
+}
+
+const PAPER_COLOR = new THREE.Color(0xf6f3ee)
+const PARTICLE_MORPH_DURATION = 0.9
+
+function updateAnalysisParticles(coordinates, sourceRows, { animate = true } = {}) {
+  const count = coordinates.length
+  const positions = new Float32Array(count * 3)
+  const colors = new Float32Array(count * 3)
+  const sizes = new Float32Array(count)
+  const state = analysisParticles.userData
+
+  coordinates.forEach((point, index) => {
+    const offset = index * 3
+    positions[offset] = point[0]
+    positions[offset + 1] = point[1]
+    positions[offset + 2] = point[2] - 0.02
+
+    // Keep the saturation cue, but let the paper ground it so the field reads
+    // as a soft constellation instead of a coloured haze.
+    const color = saturationColor(sourceRows[index]).lerp(PAPER_COLOR, 0.62)
+    colors[offset] = color.r
+    colors[offset + 1] = color.g
+    colors[offset + 2] = color.b
+
+    const saturation = Number.parseFloat(
+      sourceRows[index].Saturation_Median ?? sourceRows[index].saturation_median
+    )
+    const amount = THREE.MathUtils.clamp((Number.isFinite(saturation) ? saturation : 128) / 255, 0, 1)
+    sizes[index] = 0.07 + amount * 0.1
+  })
+
+  let geometry = analysisParticles.geometry
+  const canReuse = geometry.getAttribute('position')?.count === count
+
+  if (!canReuse) {
+    geometry?.dispose()
+    geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+    geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1))
+    analysisParticles.geometry = geometry
+    state.startPositions = null
+    state.targetPositions = null
+    state.progress = 1
+  } else {
+    const colorAttribute = geometry.getAttribute('color')
+    const sizeAttribute = geometry.getAttribute('size')
+    colorAttribute.array.set(colors)
+    sizeAttribute.array.set(sizes)
+    colorAttribute.needsUpdate = true
+    sizeAttribute.needsUpdate = true
+
+    const positionAttribute = geometry.getAttribute('position')
+    if (animate) {
+      // Ease the field into the new projection alongside the artwork planes so
+      // the background never jumps while the images are in motion.
+      state.startPositions = positionAttribute.array.slice()
+      state.targetPositions = positions
+      state.progress = 0
+    } else {
+      positionAttribute.array.set(positions)
+      positionAttribute.needsUpdate = true
+      state.startPositions = null
+      state.targetPositions = null
+      state.progress = 1
+    }
+  }
+
+  state.count = count
+  analysisParticles.frustumCulled = false
+}
+
+function stepAnalysisParticles(delta) {
+  const state = analysisParticles.userData
+  if (!analysisParticles.visible || !state.targetPositions || state.progress >= 1) return
+
+  const positionAttribute = analysisParticles.geometry.getAttribute('position')
+  if (!positionAttribute) return
+
+  state.progress = Math.min(1, state.progress + delta / PARTICLE_MORPH_DURATION)
+  const t = state.progress
+  const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
+  const array = positionAttribute.array
+  const start = state.startPositions
+  const target = state.targetPositions
+
+  for (let i = 0; i < array.length; i++) {
+    array[i] = start[i] + (target[i] - start[i]) * eased
+  }
+  positionAttribute.needsUpdate = true
+
+  if (state.progress >= 1) {
+    state.startPositions = null
+    state.targetPositions = null
+  }
+}
+
 function buildIntroItems(collectionRows) {
   const items = []
 
@@ -209,6 +388,7 @@ function buildIntroItems(collectionRows) {
 
       items.push({
         url: `${collection.imagePath}${filename}`,
+        filename,
         title,
         year: getYear(row, collectionKey),
         collectionKey,
@@ -318,6 +498,17 @@ async function init() {
   })
 
   let selectedIntroCollection = 'vangogh'
+  let autoScroll = false
+  const details = createDetailsPanel({
+    onOpen() {
+      if (!autoScroll) return
+      autoScroll = false
+      const scrollButton = document.getElementById('scroll-toggle')
+      scrollButton?.classList.remove('active')
+      if (scrollButton) scrollButton.textContent = 'Scroll'
+    },
+  })
+
   // The intro is a self-contained scene that runs on the shared renderer.
   // Its textures stay in the store, so the journey starts with a warm cache.
   const intro = createIntro({
@@ -330,6 +521,10 @@ async function init() {
       selectedIntroCollection = key
       intro.setJourneyTargets(key === 'mondrian' ? introMondrianTargets : introJourneyTargets)
     },
+    onArtworkClick(item, x, y) {
+      const key = item.collectionKey
+      details.open(item, COLLECTIONS[key], { x, y, pinned: true })
+    },
   })
   await intro.start()
   selectedIntroCollection = intro.getSelectedCollection?.() || selectedIntroCollection
@@ -337,7 +532,6 @@ async function init() {
   document.body.classList.remove('intro-active')
   document.body.classList.add('journey-active')
 
-  const textureCache = new Map()
   const projectionCache = new Map()
   const planes = []
   const camProxy = { t: 0 }
@@ -345,7 +539,13 @@ async function init() {
   const camPos = { x: 0, y: 0, z: 0 }
   const scrollToggleBtn = document.getElementById('scroll-toggle')
   const periodButtons = document.getElementById('period-buttons')
-  const hint = document.querySelector('.hint')
+  const analysisToolbar = document.getElementById('analysis-toolbar')
+  const analysisAxesToggle = document.getElementById('analysis-show-axes')
+  const analysisResetButton = document.getElementById('analysis-reset-view')
+  const analysisAxisLabels = document.getElementById('analysis-axis-labels')
+  const analysisAxisX = document.getElementById('analysis-axis-x')
+  const analysisAxisY = document.getElementById('analysis-axis-y')
+  const analysisAxisZ = document.getElementById('analysis-axis-z')
 
   let collectionKey = 'vangogh'
   let collection = COLLECTIONS[collectionKey]
@@ -357,41 +557,176 @@ async function init() {
   const firstJourneyLayoutByUrl = new Map(firstJourneyLayout.map(layout => [layout.url, layout]))
   let focusTGate = (FOCUS_DIST * 1.5) / curve.getLength()
   let viewMode = 'journey'
+  let axesEnabled = true
+  let hoveredPlane = null
   let targetT = 0
   let journeyRound = 0
-  let autoScroll = false
   let analysisZoom = 18
   let viewYaw = 0
   let viewPitch = 0
   let analysisFocusIndex = -1
   let analysisCamTween = null
   const analysisTarget = new THREE.Vector3(0, 0, 0)
+  let textureTick = 0
 
-  function getTexture(filename) {
-    const url = `${collection.imagePath}${filename}`
-    const cached = textureCache.get(url)
-    // The store may have evicted (and disposed) this texture to bound memory on
-    // mobile. Re-request a fresh one when the cached reference is stale.
-    const live = textureStore.get(url)
-    if (cached && live && live.state === 'loaded' && live.texture === cached) return cached
-    const entry = textureStore.request(url)
-    if (entry.texture) textureCache.set(url, entry.texture)
-    return entry.texture
+  function applyTextureToPlane(plane, texture) {
+    const size = plane.userData.baseSize
+    const image = plane.userData.image
+    const border = plane.userData.border
+    const material = plane.userData.material
+    const borderSize = size * 1.1
+    const img = texture.image
+    const wasPlaceholder = !plane.userData.hasTexture
+
+    if (img?.width && img?.height) {
+      const aspect = img.width / img.height
+      let width = size
+      let height = size
+      if (aspect >= 1) height = size / aspect
+      else width = size * aspect
+      const frame = size * 0.06
+      const targetImageScale = { x: width / size, y: height / size }
+      const targetBorderScale = {
+        x: (width + frame) / borderSize,
+        y: (height + frame) / borderSize,
+      }
+
+      gsap.killTweensOf(image.scale)
+      gsap.killTweensOf(border.scale)
+      if (wasPlaceholder) {
+        // Grow the card to the artwork's aspect instead of snapping the frame.
+        gsap.to(image.scale, { ...targetImageScale, duration: 0.5, ease: 'power2.out' })
+        gsap.to(border.scale, { ...targetBorderScale, duration: 0.5, ease: 'power2.out' })
+      } else {
+        image.scale.set(targetImageScale.x, targetImageScale.y, 1)
+        border.scale.set(targetBorderScale.x, targetBorderScale.y, 1)
+      }
+    }
+
+    material.map = texture
+    material.color.set(0xffffff)
+    material.needsUpdate = true
+    plane.userData.hasTexture = true
+    plane.userData.textureFailed = false
+    plane.userData.evictedTexture = null
+
+    // Let the artwork develop over its empty card instead of snapping in while
+    // the projection is moving.
+    if (wasPlaceholder && material.opacity > 0.75) {
+      gsap.killTweensOf(material)
+      material.opacity = 0.35
+      gsap.to(material, { opacity: 1, duration: 0.45, ease: 'power2.out' })
+    }
+  }
+
+  function planeTextureRange() {
+    // In the analysis views the camera orbits the cloud, so a tight distance
+    // gate would leave works in the middle of the screen untextured.
+    return viewMode === 'journey'
+      ? 20
+      : Math.max(analysisZoom * 2.4, 26)
+  }
+
+  function isPlaneInTextureView(plane) {
+    const image = plane.userData.image
+    image.updateWorldMatrix(true, false)
+    return textureFrustum.intersectsObject(image)
+  }
+
+  // Textures are requested lazily as planes come near the camera. Building a
+  // projection can create 700+ planes; loading them all at once exhausts the
+  // mobile texture budget and blanks the view.
+  function requestPlaneTexture(plane) {
+    if (plane.userData.disposed) return
+    if (plane.userData.hasTexture || plane.userData.textureRequested || plane.userData.textureFailed) return
+
+    plane.userData.textureRequested = true
+    const entry = textureStore.request(plane.userData.url, {
+      priority: plane.position.distanceTo(camera.position),
+      onLoad: texture => {
+        if (plane.userData.disposed) return
+        applyTextureToPlane(plane, texture)
+      },
+    })
+    plane.userData.textureEntry = entry
+
+    if (entry.state === 'loaded' && entry.texture) {
+      applyTextureToPlane(plane, entry.texture)
+    }
+
+    entry.promise.catch(() => {
+      if (plane.userData.disposed) return
+      plane.userData.textureRequested = false
+      plane.userData.textureFailed = true
+    })
+  }
+
+  function maybeRequestPlaneTexture(plane) {
+    if (plane.userData.hasTexture || plane.userData.textureRequested || plane.userData.textureFailed) return
+    const range = planeTextureRange()
+    if (plane.position.distanceToSquared(camera.position) <= range * range
+      && isPlaneInTextureView(plane)) {
+      requestPlaneTexture(plane)
+    }
+  }
+
+  function maintainPlaneTexture(plane) {
+    if (plane.userData.disposed) return
+    if (!plane.userData.hasTexture) {
+      maybeRequestPlaneTexture(plane)
+      return
+    }
+
+    const material = plane.userData.material
+    const live = textureStore.get(plane.userData.url)
+    if (live && live.state === 'loaded' && live.texture === material.map) {
+      plane.userData.evictedTexture = null
+      return
+    }
+
+    const map = material.map
+    if (map && isPlaneInTextureView(plane)) {
+      if (plane.userData.evictedTexture !== map) {
+        map.needsUpdate = true
+        plane.userData.evictedTexture = map
+      }
+      return
+    }
+
+    // Keep evicted textures alive while their artwork is visible. Releasing
+    // them offscreen avoids placeholder flashes without growing the cache.
+    plane.userData.hasTexture = false
+    plane.userData.textureRequested = false
+    plane.userData.evictedTexture = null
+    material.map = null
+    material.color.set(plane.userData.tint)
+    material.needsUpdate = true
+    maybeRequestPlaneTexture(plane)
   }
 
   function createScaleAnimator(object) {
     const proxy = { value: 1 }
-    const setter = gsap.quickTo(proxy, 'value', {
+    const animateTo = gsap.quickTo(proxy, 'value', {
       duration: 0.4,
       ease: 'power3.out',
       onUpdate: () => object.scale.setScalar(proxy.value),
     })
-    setter.kill = () => gsap.killTweensOf(proxy)
+    let target = proxy.value
+    const setter = value => {
+      if (Math.abs(value - target) < 0.001) return
+      target = value
+      animateTo(value)
+    }
+    setter.kill = () => {
+      gsap.killTweensOf(proxy)
+      target = proxy.value
+    }
     setter.proxy = proxy
     return setter
   }
 
   function disposeObject(object) {
+    object.userData.disposed = true
     object.traverse(child => {
       if (!child.isMesh) return
       child.geometry?.dispose()
@@ -427,7 +762,9 @@ async function init() {
   function makePlane(item, size) {
     const filename = item.Filename ?? item.filename
     const url = `${collection.imagePath}${filename}`
-    const texture = getTexture(filename)
+    // A near-paper placeholder keeps the empty cloud calm; saturated tint blocks
+    // read as coloured blotches while textures stream in.
+    const tint = `#${new THREE.Color(tintForItem(collectionKey, item)).lerp(PAPER_COLOR, 0.82).getHexString()}`
 
     const borderSize = size * 1.1
     const borderMaterial = new THREE.MeshBasicMaterial({
@@ -441,7 +778,7 @@ async function init() {
     border.renderOrder = 0
 
     const material = new THREE.MeshBasicMaterial({
-      map: texture,
+      color: tint,
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 1,
@@ -456,26 +793,23 @@ async function init() {
     group.userData.item = item
     group.userData.image = image
     group.userData.border = border
+    group.userData.material = material
     group.userData.baseSize = size
+    group.userData.url = url
+    group.userData.tint = tint
+    group.userData.hasTexture = false
+    group.userData.textureRequested = false
+    group.userData.textureFailed = false
+    group.userData.evictedTexture = null
+    group.userData.textureEntry = null
+    group.userData.disposed = false
     group.userData.setScale = createScaleAnimator(group)
 
-    // Respect aspect ratio once the texture is ready.
-    textureStore.request(url, {
-      priority: 0,
-      onLoad: tex => {
-        const img = tex.image
-        if (!img?.width || !img?.height) return
-        const aspect = img.width / img.height
-        let w = size
-        let h = size
-        if (aspect >= 1) h = size / aspect
-        else w = size * aspect
-        image.scale.set(w / size, h / size, 1)
-        const frame = size * 0.06
-        border.scale.set((w + frame) / borderSize, (h + frame) / borderSize, 1)
-      },
-    })
+    image.userData.plane = group
+    border.userData.plane = group
 
+    // The texture is requested lazily in animate() once the plane is near the
+    // camera, so a 776-plane projection does not queue every download at once.
     planes.push(group)
     scene.add(group)
     return group
@@ -586,7 +920,28 @@ async function init() {
     }
   }
 
+  function hideAnalysisParticles() {
+    analysisParticles.visible = false
+    gsap.killTweensOf(particleMaterial.uniforms.uOpacity)
+    particleMaterial.uniforms.uOpacity.value = 0
+  }
+
+  function showAnalysisParticles() {
+    if (analysisParticles.visible) return
+    analysisParticles.visible = true
+    gsap.killTweensOf(particleMaterial.uniforms.uOpacity)
+    particleMaterial.uniforms.uOpacity.value = 0
+    gsap.to(particleMaterial.uniforms.uOpacity, {
+      value: 1,
+      duration: 0.65,
+      ease: 'power2.out',
+    })
+  }
+
   function buildPlanesForPeriod(periodIndex, { animate = true } = {}) {
+    details.close(true)
+    hoveredPlane = null
+    hideAnalysisParticles()
     const old = planes.splice(0, planes.length)
     if (animate) transitionOutPlanes(old)
     else {
@@ -636,14 +991,38 @@ async function init() {
   }
 
   function buildProjection(mode, coordinates, { animate = true } = {}) {
+    const willMorph = animate && canMorphToProjection()
+    updateAnalysisParticles(coordinates, rows, { animate: willMorph })
+
+    if (willMorph || !analysisParticles.visible) {
+      showAnalysisParticles()
+    } else {
+      // Rebuilding the cloud (artist switch) should not flash a new field over
+      // the outgoing artwork. Dip it out and let it settle back in.
+      gsap.killTweensOf(particleMaterial.uniforms.uOpacity)
+      gsap.to(particleMaterial.uniforms.uOpacity, {
+        value: 0,
+        duration: 0.26,
+        ease: 'power1.inOut',
+        onComplete: () => {
+          analysisParticles.visible = true
+          gsap.to(particleMaterial.uniforms.uOpacity, {
+            value: 1,
+            duration: 0.6,
+            ease: 'power2.out',
+          })
+        },
+      })
+    }
+
     // If we already have one plane per row in the same order, morph positions smoothly.
-    if (animate && canMorphToProjection()) {
+    if (willMorph) {
       planes.forEach((plane, index) => {
         gsap.to(plane.position, {
           x: coordinates[index][0],
           y: coordinates[index][1],
           z: coordinates[index][2],
-          duration: 0.9,
+          duration: 1.6,
           ease: 'power3.inOut',
           overwrite: true,
         })
@@ -705,6 +1084,7 @@ async function init() {
     const total = planes.length
     analysisFocusIndex = ((index % total) + total) % total
     const targetPlane = planes[analysisFocusIndex]
+    requestPlaneTexture(targetPlane)
     gsap.to(analysisTarget, {
       x: targetPlane.position.x,
       y: targetPlane.position.y,
@@ -712,6 +1092,51 @@ async function init() {
       duration: 0.45,
       ease: 'power3.out',
     })
+  }
+
+  function updateProjectionControls(mode) {
+    const active = mode !== 'journey'
+    const labels = {
+      pca: ['PCA 1', 'PCA 2'],
+      tsne: ['t-SNE 1', 't-SNE 2'],
+      umap: ['UMAP 1', 'UMAP 2'],
+    }
+    const [xLabel, yLabel] = labels[mode] || ['X', 'Y']
+    const zLabel = `${(labels[mode] || ['X', 'Y'])[0].split(' ')[0]} 3`
+    const showAxes = active && axesEnabled
+    analysisAxesToggle?.setAttribute('aria-pressed', String(axesEnabled))
+    analysisAxesToggle?.classList.toggle('is-active', axesEnabled)
+    analysisToolbar.hidden = !active
+    analysisResetButton.hidden = !active
+    analysisAxes.visible = showAxes
+    analysisAxisLabels.hidden = !showAxes
+    analysisAxisX.textContent = xLabel
+    analysisAxisY.textContent = yLabel
+    analysisAxisZ.textContent = zLabel
+  }
+
+  function resetAnalysisView() {
+    if (viewMode === 'journey') return
+    if (analysisCamTween) {
+      analysisCamTween.kill()
+      analysisCamTween = null
+    }
+    analysisFocusIndex = -1
+    const camState = { zoom: analysisZoom, yaw: viewYaw, pitch: viewPitch }
+    analysisCamTween = gsap.to(camState, {
+      zoom: 18,
+      yaw: 0,
+      pitch: 0,
+      duration: 0.85,
+      ease: 'power3.inOut',
+      onUpdate: () => {
+        analysisZoom = camState.zoom
+        viewYaw = camState.yaw
+        viewPitch = camState.pitch
+      },
+    })
+    gsap.killTweensOf(analysisTarget)
+    gsap.to(analysisTarget, { x: 0, y: 0, z: 0, duration: 0.65, ease: 'power2.out' })
   }
 
   function moveCameraToPathStart() {
@@ -766,7 +1191,10 @@ async function init() {
 
     const previousMode = viewMode
     document.getElementById('app-error').hidden = true
+    details.close(true)
+    hoveredPlane = null
     viewMode = mode
+    updateProjectionControls(mode)
     autoScroll = false
     scrollToggleBtn.classList.remove('active')
     scrollToggleBtn.textContent = 'Scroll'
@@ -780,15 +1208,14 @@ async function init() {
     })
 
     if (mode === 'journey') {
+      hideAnalysisParticles()
       if (analysisCamTween) analysisCamTween.kill()
-      hint.textContent = 'scroll / drag to travel · click a period to switch'
       renderPeriodButtons()
       buildPlanesForPeriod(currentPathIndex, { animate: true })
       moveCameraToPathStart()
       return
     }
 
-    hint.textContent = 'scroll to zoom · drag to rotate · scroll when zoomed in to browse images'
     document.getElementById('projection-note').textContent =
       `Projection uses catalog metadata: ${collection.featureNames}.`
 
@@ -808,7 +1235,7 @@ async function init() {
         zoom: 18,
         yaw: 0,
         pitch: 0,
-        duration: 1.1,
+duration: 1.8,
         ease: 'power3.inOut',
         onUpdate: () => {
           analysisZoom = camState.zoom
@@ -855,6 +1282,151 @@ async function init() {
   if (selectedIntroCollection !== collectionKey) {
     selectCollection(selectedIntroCollection)
   }
+
+  // Tap / pinch handling for the journey and analysis views. A tap previews a
+  // work in the scene; a two-finger pinch zooms the analysis view.
+  const raycaster = new THREE.Raycaster()
+  const pointerNdc = new THREE.Vector2()
+  const activePointers = new Map()
+  let tapState = null
+  let pinchState = null
+
+  function planeAt(clientX, clientY) {
+    if (planes.length === 0) return null
+    const rect = renderer.domElement.getBoundingClientRect()
+    if (rect.width === 0 || rect.height === 0) return null
+
+    pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1
+    pointerNdc.y = -(((clientY - rect.top) / rect.height) * 2 - 1)
+    camera.updateMatrixWorld()
+    raycaster.setFromCamera(pointerNdc, camera)
+
+    const meshes = planes
+      .filter(plane => !plane.userData.disposed)
+      .map(plane => plane.userData.image)
+    const hit = raycaster.intersectObjects(meshes, false)[0]
+    const plane = hit?.object?.userData?.plane
+    return plane?.userData?.item ? plane : null
+  }
+
+  function showPlanePreview(plane, clientX, clientY, pinned) {
+    const coordinates = viewMode === 'journey'
+      ? null
+      : [plane.position.x, plane.position.y, plane.position.z]
+    details.open(plane.userData.item, collection, {
+      x: clientX,
+      y: clientY,
+      coordinates,
+      projection: viewMode,
+      pinned,
+    })
+  }
+
+  function pickPlaneAt(clientX, clientY) {
+    const plane = planeAt(clientX, clientY)
+    if (!plane) {
+      hoveredPlane = null
+      details.close(true)
+      return false
+    }
+
+    hoveredPlane = plane
+    showPlanePreview(plane, clientX, clientY, true)
+    return true
+  }
+
+  function onStagePointerLeave() {
+    hoveredPlane = null
+    renderer.domElement.style.cursor = ''
+    details.close()
+  }
+
+  function onStagePointerDown(event) {
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+
+    if (activePointers.size === 1) {
+      tapState = {
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        time: performance.now(),
+        moved: false,
+      }
+      pinchState = null
+    } else {
+      tapState = null
+      if (viewMode !== 'journey') {
+        const points = [...activePointers.values()]
+        pinchState = {
+          spread: Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y),
+        }
+      }
+    }
+  }
+
+  function onStagePointerMove(event) {
+    if (!activePointers.has(event.pointerId)) {
+      if (event.pointerType === 'mouse') {
+        const plane = planeAt(event.clientX, event.clientY)
+        if (plane !== hoveredPlane) {
+          hoveredPlane = plane
+          // Hovering only lifts the cursor; the preview opens on click/tap so
+          // the artwork field stays clean while the pointer moves.
+          renderer.domElement.style.cursor = plane ? 'pointer' : ''
+        }
+      }
+      return
+    }
+    activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+
+    if (tapState && tapState.id === event.pointerId && !tapState.moved) {
+      if (Math.hypot(event.clientX - tapState.x, event.clientY - tapState.y) > 9) {
+        tapState.moved = true
+      }
+    }
+
+    if (pinchState && activePointers.size >= 2 && viewMode !== 'journey') {
+      const points = [...activePointers.values()]
+      const spread = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y)
+      if (pinchState.spread > 0 && spread > 0) {
+        if (analysisCamTween) {
+          analysisCamTween.kill()
+          analysisCamTween = null
+        }
+        analysisZoom = THREE.MathUtils.clamp(
+          analysisZoom * (pinchState.spread / spread),
+          ANALYSIS_MIN_ZOOM,
+          ANALYSIS_MAX_ZOOM
+        )
+        if (analysisZoom > ANALYSIS_BROWSE_ZOOM && analysisFocusIndex !== -1) {
+          analysisFocusIndex = -1
+          gsap.to(analysisTarget, { x: 0, y: 0, z: 0, duration: 0.45, ease: 'power3.out' })
+        }
+      }
+      pinchState.spread = spread
+    }
+  }
+
+  function onStagePointerUp(event) {
+    const wasTap = event.type === 'pointerup'
+      && tapState
+      && tapState.id === event.pointerId
+      && !tapState.moved
+      && performance.now() - tapState.time < 520
+
+    activePointers.delete(event.pointerId)
+    if (activePointers.size < 2) pinchState = null
+    tapState = null
+
+    if (wasTap) pickPlaneAt(event.clientX, event.clientY)
+  }
+
+  renderer.domElement.addEventListener('pointerdown', onStagePointerDown)
+  renderer.domElement.addEventListener('pointermove', onStagePointerMove)
+  renderer.domElement.addEventListener('pointerup', onStagePointerUp)
+  renderer.domElement.addEventListener('pointercancel', onStagePointerUp)
+  renderer.domElement.addEventListener('pointerleave', onStagePointerLeave)
 
   const SENSITIVITY = 0.8 / (window.innerHeight * 4)
   const AUTO_SCROLL_DURATION = 10
@@ -917,6 +1489,9 @@ async function init() {
           }
         }
       } else {
+        // Two fingers are a pinch (handled by the stage pointer listeners), not
+        // an orbit gesture.
+        if (activePointers.size >= 2) return
         if (analysisCamTween) {
           analysisCamTween.kill()
           analysisCamTween = null
@@ -932,6 +1507,18 @@ async function init() {
     scrollToggleBtn.classList.toggle('active', autoScroll)
     scrollToggleBtn.textContent = autoScroll ? 'Auto' : 'Scroll'
   })
+
+  // The on/off control is drawn as a radio dot; the checkbox keeps keyboard and
+  // screen-reader behaviour honest for a single toggle.
+  analysisAxesToggle.addEventListener('click', () => {
+    axesEnabled = !axesEnabled
+    analysisAxesToggle.setAttribute('aria-pressed', String(axesEnabled))
+    analysisAxesToggle.classList.toggle('is-active', axesEnabled)
+    const show = viewMode !== 'journey' && axesEnabled
+    analysisAxes.visible = show
+    analysisAxisLabels.hidden = !show
+  })
+  analysisResetButton.addEventListener('click', resetAnalysisView)
 
   document.querySelectorAll('.collection-btn').forEach(button => {
     button.addEventListener('click', () => selectCollection(button.dataset.collection))
@@ -1017,8 +1604,20 @@ async function init() {
         const dz = camera.position.z - plane.position.z
         const distance = Math.sqrt(dx * dx + dy * dy + dz * dz)
         const inFocus = distance < ANALYSIS_FOCUS_DIST
-        plane.userData.setScale(inFocus ? computeFocusScale(distance, ANALYSIS_FOCUS_DIST, MAX_SCALE) : 1)
+        const focusScale = inFocus ? computeFocusScale(distance, ANALYSIS_FOCUS_DIST, MAX_SCALE) : 1
+        const hoverScale = plane === hoveredPlane ? 1.12 : 1
+        plane.userData.setScale(Math.max(focusScale, hoverScale))
       }
+    }
+
+    stepAnalysisParticles(delta)
+
+    textureTick = (textureTick + 1) % 10
+    if (textureTick === 0) {
+      camera.updateMatrixWorld()
+      textureProjectionView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+      textureFrustum.setFromProjectionMatrix(textureProjectionView)
+      for (const plane of planes) maintainPlaneTexture(plane)
     }
 
     renderer.render(scene, camera)
@@ -1076,6 +1675,7 @@ function applyResize() {
   // Keep the mobile 75% render scale consistent across resizes/orientation.
   renderer.setPixelRatio(IS_MOBILE ? MOBILE_ZOOM : Math.min(devicePixelRatio, 2))
   renderer.setSize(w, h, false)
+  particleMaterial.uniforms.viewportHeight.value = h * renderer.getPixelRatio()
   camera.aspect = w / h
   camera.updateProjectionMatrix()
 }

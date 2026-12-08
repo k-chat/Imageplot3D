@@ -13,6 +13,9 @@ const LOAD_RADIUS = 20
 const MAX_CACHED_CHUNKS = 96
 const CHUNK_RADIUS_XY = 2
 const CHUNK_RADIUS_Z = 1
+const PRELOAD_GATE = 0.7
+const TAP_MAX_DISTANCE = 9
+const TAP_MAX_DURATION = 520
 
 const clamp = THREE.MathUtils.clamp
 const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(FOV / 2))
@@ -62,7 +65,7 @@ function readPointers(pointers) {
  * Grid arrangement cues: deterministic 3D chunks around the camera, with planes
  * placed at seeded-random positions within each chunk (see Introduction.md).
  */
-export function createIntro({ renderer, items, textureStore, journeyTargets = [], defaultCollection = 'vangogh', onCollectionChange }) {
+export function createIntro({ renderer, items, textureStore, journeyTargets = [], defaultCollection = 'vangogh', onCollectionChange, onArtworkClick }) {
   let activeJourneyTargets = journeyTargets
 
   // Mobile GPUs have far less memory and bandwidth. Shrink the working set:
@@ -127,7 +130,10 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
   const activeKeys = new Set()
   const pointers = new Map()
   const keys = new Set()
+  const raycaster = new THREE.Raycaster()
+  const pointerNdc = new THREE.Vector2()
   let gesture = null
+  let tap = null
   let lastFrame = 0
   let raf = 0
   let lastChunkSignature = ''
@@ -138,6 +144,8 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
   let resolveEnter = null
   let selectedCollection = null
   let itemPool = items
+  let texturesEnabled = false
+  let maintainTick = 0
 
   const enterPromise = new Promise(resolve => {
     resolveEnter = resolve
@@ -184,7 +192,7 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
     group.scale.setScalar(scale)
     group.add(card, image)
 
-    return {
+    const tile = {
       group,
       card,
       image,
@@ -200,6 +208,13 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
       fade: 0,
       disposed: false,
     }
+
+    // Tap-to-inspect raycasts against the image mesh; keep a back-reference so
+    // the picked mesh resolves to its catalog item.
+    image.userData.tile = tile
+    card.userData.tile = tile
+
+    return tile
   }
 
   function createChunk(cx, cy, cz) {
@@ -400,10 +415,35 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
   }
 
   function requestTileIfNear(tile) {
-    if (tile.requested || tile.disposed) return
+    if (!texturesEnabled || tile.requested || tile.disposed) return
     const distance = Math.hypot(tile.x - view.x, tile.y - view.y, tile.z - (view.zoom - 14))
     const radius = Math.min(loadRadius, view.zoom * 1.35)
     if (distance <= radius) requestTile(tile)
+  }
+
+  // The texture store evicts least-recently-used textures on memory-constrained
+  // devices. When a visible tile loses its texture, swap the placeholder back in
+  // and re-queue it so the field never goes permanently blank.
+  function maintainTileTextures() {
+    if (!texturesEnabled) return
+    for (const key of activeKeys) {
+      const group = chunks.get(key)
+      if (!group || !group.visible) continue
+      for (const tile of group.userData.tiles) {
+        if (tile.disposed || tile.filteredOut || !tile.hasTexture) continue
+        const live = textureStore.get(tile.item.url)
+        if (live && live.state === 'loaded' && live.texture === tile.material.map) continue
+
+        tile.hasTexture = false
+        tile.requested = false
+        tile.fade = 0
+        tile.material.map = placeholderTexture
+        tile.material.color.set(tile.item.tint || '#b9ad9a')
+        tile.material.opacity = 0.58
+        tile.material.needsUpdate = true
+        requestTileIfNear(tile)
+      }
+    }
   }
 
   function cullTiles() {
@@ -505,6 +545,18 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
     if (event.pointerType === 'mouse' && event.button !== 0) return
 
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    if (pointers.size === 1) {
+      tap = {
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        time: performance.now(),
+        moved: false,
+      }
+    } else {
+      // A second finger means pinch/pan, never a tap.
+      tap = null
+    }
     if (canvas.setPointerCapture) {
       try {
         canvas.setPointerCapture(event.pointerId)
@@ -529,6 +581,12 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
     if (!pointers.has(event.pointerId)) return
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
 
+    if (tap && tap.id === event.pointerId && !tap.moved) {
+      if (Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > TAP_MAX_DISTANCE) {
+        tap.moved = true
+      }
+    }
+
     const point = readPointers(pointers)
     if (!point || !gesture) {
       beginGesture()
@@ -552,12 +610,48 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
     gesture = { mode: 'pan', x: point.x, y: point.y, spread: 0 }
   }
 
+  function pickTileAt(clientX, clientY) {
+    if (!onArtworkClick || disposed) return
+    const rect = canvas.getBoundingClientRect()
+    if (rect.width === 0 || rect.height === 0) return
+
+    pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1
+    pointerNdc.y = -(((clientY - rect.top) / rect.height) * 2 - 1)
+    camera.updateMatrixWorld()
+    raycaster.setFromCamera(pointerNdc, camera)
+
+    const meshes = []
+    for (const key of activeKeys) {
+      const group = chunks.get(key)
+      if (!group || !group.visible) continue
+      for (const tile of group.userData.tiles) {
+        if (tile.disposed || !tile.group.visible) continue
+        meshes.push(tile.image)
+      }
+    }
+    if (meshes.length === 0) return
+
+    const hit = raycaster.intersectObjects(meshes, false)[0]
+    const tile = hit?.object?.userData?.tile
+    if (tile?.item) onArtworkClick(tile.item, clientX, clientY)
+  }
+
   function onPointerUp(event) {
+    const wasTap = event.type === 'pointerup'
+      && tap
+      && tap.id === event.pointerId
+      && !tap.moved
+      && performance.now() - tap.time < TAP_MAX_DURATION
+    const tapX = event.clientX
+    const tapY = event.clientY
+
     pointers.delete(event.pointerId)
     if (pointers.size === 0) gesture = null
     else beginGesture()
-  }
 
+    tap = null
+    if (wasTap && ready && !entering) pickTileAt(tapX, tapY)
+  }
   function onWheel(event) {
     if (entering) return
     event.preventDefault()
@@ -593,6 +687,7 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
     keys.clear()
     pointers.clear()
     gesture = null
+    tap = null
   }
 
   function onPointerLeave() {
@@ -721,6 +816,9 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
       refreshChunks()
       cullTiles()
       fadeTiles(delta)
+
+      maintainTick = (maintainTick + 1) % 30
+      if (maintainTick === 0) maintainTileTextures()
     }
   }
 
@@ -742,51 +840,154 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
     renderer.render(scene, camera)
   }
 
-  function showProgress(done, total) {
+  function showProgress(done, total, gate = total) {
     const percent = total > 0 ? Math.round((done / total) * 100) : 100
     loadingFill.style.width = `${percent}%`
     loadingPercent.textContent = `${percent}%`
     loadingTrack?.setAttribute('aria-valuenow', String(percent))
-    loadingLabel.textContent =
-      done >= total ? 'All artworks ready' : `Loading artworks ${done} / ${total}`
+    if (done >= total) {
+      loadingLabel.textContent = 'All artworks ready'
+    } else if (done >= gate) {
+      loadingLabel.textContent = 'Opening the gallery — loading the rest in the background'
+    } else {
+      loadingLabel.textContent = `Loading artworks ${done} / ${total}`
+    }
   }
 
-  function collectPreloadEntries() {
-    // Preload artworks before opening. On mobile, cap the preload for stability.
-    const isMobile = window.matchMedia('(max-width: 900px), (pointer: coarse)').matches
-    const maxPreload = isMobile ? 180 : items.length
-    const unique = new Map()
-    const ordered = [...items].sort((a, b) => {
-      const aSel = a.collectionKey === (selectedCollection || defaultCollection) ? 0 : 1
-      const bSel = b.collectionKey === (selectedCollection || defaultCollection) ? 0 : 1
-      return aSel - bSel
-    })
-    for (const item of ordered) {
-      if (!item?.url || unique.has(item.url)) continue
-      unique.set(item.url, textureStore.request(item.url, { priority: unique.size }))
-      if (unique.size >= maxPreload) break
+  function collectWarmUrls() {
+    // Visible tiles first so the field in front of the camera is painted as
+    // soon as the loader lifts. Then the selected artist, interleaved with the
+    // other collection so both artists are usable while the rest streams in.
+    const tiles = []
+    for (const key of activeKeys) {
+      const group = chunks.get(key)
+      if (!group || !group.visible) continue
+      for (const tile of group.userData.tiles) {
+        if (tile.disposed || !tile.group.visible) continue
+        tiles.push(tile)
+      }
     }
-    return [...unique.values()]
+    tiles.sort((a, b) => {
+      const da = Math.hypot(a.x - view.x, a.y - view.y, a.z - (view.zoom - 14))
+      const db = Math.hypot(b.x - view.x, b.y - view.y, b.z - (view.zoom - 14))
+      return da - db
+    })
+
+    const visible = []
+    const seen = new Set()
+    for (const tile of tiles) {
+      const url = tile.item?.url
+      if (!url || seen.has(url)) continue
+      seen.add(url)
+      visible.push(url)
+    }
+
+    const primaryKey = selectedCollection || defaultCollection
+    const primary = []
+    const secondary = []
+    for (const item of items) {
+      if (!item?.url) continue
+      ;(item.collectionKey === primaryKey ? primary : secondary).push(item.url)
+    }
+
+    const merged = []
+    let pi = 0
+    let si = 0
+    let count = 0
+    while (pi < primary.length || si < secondary.length) {
+      if (pi < primary.length) {
+        merged.push(primary[pi])
+        pi += 1
+        count += 1
+        if (count % 4 === 0 && si < secondary.length) {
+          merged.push(secondary[si])
+          si += 1
+        }
+      } else if (si < secondary.length) {
+        merged.push(secondary[si])
+        si += 1
+      }
+    }
+
+    const output = []
+    const added = new Set()
+    for (const url of visible.concat(merged)) {
+      if (added.has(url)) continue
+      added.add(url)
+      output.push(url)
+    }
+    return output
+  }
+
+  function warmImage(url) {
+    return new Promise(resolve => {
+      const image = new Image()
+      image.decoding = 'async'
+      image.onload = () => {
+        image.onload = null
+        image.onerror = null
+        resolve(true)
+      }
+      image.onerror = () => {
+        image.onload = null
+        image.onerror = null
+        resolve(false)
+      }
+      image.src = url
+    })
+  }
+
+  function warmUrls(urls, { concurrency, gateCount, onProgress, onGate }) {
+    let index = 0
+    let done = 0
+    let gated = false
+
+    const worker = async () => {
+      while (index < urls.length) {
+        const url = urls[index]
+        index += 1
+        await warmImage(url)
+        done += 1
+        onProgress?.(done, urls.length, gateCount)
+        if (!gated && done >= gateCount) {
+          gated = true
+          onGate?.()
+        }
+      }
+    }
+
+    const workers = Math.min(concurrency, urls.length)
+    return Promise.all(Array.from({ length: workers }, worker))
   }
 
   async function preloadNearest() {
     refreshChunks(true)
-    const entries = collectPreloadEntries()
+    const urls = collectWarmUrls()
 
-    if (entries.length === 0) {
+    if (urls.length === 0) {
       showProgress(1, 1)
       return
     }
 
-    let done = 0
-    showProgress(0, entries.length)
+    const gateCount = Math.max(1, Math.ceil(urls.length * PRELOAD_GATE))
+    let resolveGate
+    const gate = new Promise(resolve => {
+      resolveGate = resolve
+    })
 
-    const step = () => {
-      done += 1
-      showProgress(done, entries.length)
-    }
+    showProgress(0, urls.length, gateCount)
 
-    await Promise.all(entries.map(entry => entry.promise.then(step, step)))
+    // Warm the browser cache rather than the GPU texture store: decoding 900
+    // images up front exhausts mobile memory. The loader lifts once 70% have
+    // arrived; the remaining URLs keep warming in the background.
+    warmUrls(urls, {
+      concurrency: isMobile ? 5 : 10,
+      gateCount,
+      onProgress: (done, total) => showProgress(done, total, gateCount),
+      onGate: resolveGate,
+    }).catch(() => {})
+
+    await gate
   }
 
   async function reveal() {
@@ -794,6 +995,12 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
     loadingScreen.classList.add('is-hidden')
     introUI.hidden = false
     requestAnimationFrame(() => introUI.classList.add('is-visible'))
+
+    // Only now let the scene pull textures into the GPU store; before this the
+    // loader is only warming the network cache.
+    texturesEnabled = true
+    requestChunkRefresh()
+    refreshChunks(true)
     ready = true
   }
 

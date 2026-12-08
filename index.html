@@ -11,7 +11,18 @@
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
   </head>
   <body class="intro-active">
-    <div id="canvas-container"></div>
+    <div id="canvas-container">
+      <div id="analysis-toolbar" class="detail-analysis-toolbar" aria-label="Projection controls" hidden>
+        <button id="analysis-show-axes" class="detail-analysis-toggle" type="button" aria-pressed="true">
+          <span>Show axes</span>
+        </button>
+      </div>
+      <div id="analysis-axis-labels" class="analysis-axis-labels" aria-hidden="true" hidden>
+        <span id="analysis-axis-x" class="analysis-axis-x">t-SNE 1</span>
+        <span id="analysis-axis-y" class="analysis-axis-y">t-SNE 2</span>
+        <span id="analysis-axis-z" class="analysis-axis-z">t-SNE 3</span>
+      </div>
+    </div>
 
     <section id="loading-screen" class="loading-screen" aria-label="Loading the gallery">
       <div class="loading-inner">
@@ -48,11 +59,17 @@
           Choose an artist to begin. Drift through a boundless field of paintings, then follow the chronology into the journey.
         </p>
       </div>
-      <div class="intro-help">
+      <div class="intro-help intro-help--pointer">
         <span><kbd>Drag</kbd> pan</span>
         <span><kbd>Scroll</kbd> zoom</span>
         <span><kbd>WASD</kbd> move</span>
         <span><kbd>Q</kbd><kbd>E</kbd> up / down</span>
+        <span>Tap a work for a preview</span>
+      </div>
+      <div class="intro-help intro-help--touch">
+        <span>Drag to pan</span>
+        <span>Pinch to zoom</span>
+        <span>Tap a work for a preview</span>
       </div>
       <button id="intro-enter" class="intro-enter" type="button">
         <span>Enter Vincent's journey</span>
@@ -90,10 +107,23 @@
     <div class="btns-container" id="period-buttons" aria-label="Period"></div>
 
     <div class="hud hud-bottom-right">
-      <span class="hint">scroll / drag to travel · click a period to switch</span>
+      <button id="analysis-reset-view" class="analysis-reset-view" type="button" hidden>
+        <span class="analysis-reset-icon" aria-hidden="true">↺</span>
+        <span>Reset view</span>
+      </button>
     </div>
 
     <p id="app-error" class="app-error" role="alert" hidden></p>
+
+    <div id="detail-panel" class="detail-panel" hidden>
+      <article class="detail-sheet" aria-label="Artwork preview">
+        <button class="detail-close" type="button" data-detail-close aria-label="Close artwork preview">×</button>
+        <div class="detail-media">
+          <div id="detail-caption" class="detail-caption"></div>
+        </div>
+      </article>
+    </div>
+
     <script type="module" src="./src/main.js"></script>
   </body>
 </html>
