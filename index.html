@@ -115,13 +115,9 @@
 
     <p id="app-error" class="app-error" role="alert" hidden></p>
 
-    <div id="detail-panel" class="detail-panel" hidden>
-      <article class="detail-sheet" aria-label="Artwork preview">
-        <button class="detail-close" type="button" data-detail-close aria-label="Close artwork preview">×</button>
-        <div class="detail-media">
-          <div id="detail-caption" class="detail-caption"></div>
-        </div>
-      </article>
+    <div id="artwork-label" class="artwork-label" aria-live="polite" aria-hidden="true">
+      <p id="artwork-label-title" class="artwork-label-title"></p>
+      <p id="artwork-label-year" class="artwork-label-year"></p>
     </div>
 
     <script type="module" src="./src/main.js"></script>

@@ -65,7 +65,7 @@ function readPointers(pointers) {
  * Grid arrangement cues: deterministic 3D chunks around the camera, with planes
  * placed at seeded-random positions within each chunk (see Introduction.md).
  */
-export function createIntro({ renderer, items, textureStore, journeyTargets = [], defaultCollection = 'vangogh', onCollectionChange, onArtworkClick }) {
+export function createIntro({ renderer, items, textureStore, journeyTargets = [], defaultCollection = 'vangogh', onCollectionChange, onArtworkClick, onArtworkAnchor }) {
   let activeJourneyTargets = journeyTargets
 
   // Mobile GPUs have far less memory and bandwidth. Shrink the working set:
@@ -134,6 +134,7 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
   const pointerNdc = new THREE.Vector2()
   let gesture = null
   let tap = null
+  let selectedTile = null
   let lastFrame = 0
   let raf = 0
   let lastChunkSignature = ''
@@ -629,11 +630,16 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
         meshes.push(tile.image)
       }
     }
-    if (meshes.length === 0) return
 
-    const hit = raycaster.intersectObjects(meshes, false)[0]
+    const hit = meshes.length > 0 ? raycaster.intersectObjects(meshes, false)[0] : null
     const tile = hit?.object?.userData?.tile
-    if (tile?.item) onArtworkClick(tile.item, clientX, clientY)
+    if (tile?.item) {
+      selectedTile = tile
+      onArtworkClick(tile.item, clientX, clientY)
+    } else {
+      selectedTile = null
+      onArtworkAnchor?.(null)
+    }
   }
 
   function onPointerUp(event) {
@@ -822,6 +828,26 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
     }
   }
 
+  function updateSelectedAnchor() {
+    if (!onArtworkAnchor) return
+    if (!selectedTile || selectedTile.disposed || entering) {
+      if (selectedTile && entering) onArtworkAnchor(null)
+      return
+    }
+    selectedTile.group.updateWorldMatrix(true, false)
+    // Image is a 1x1 plane; group.scale is uniform.
+    const halfH = 0.5 * selectedTile.group.scale.y
+    const anchor = new THREE.Vector3(0, -halfH, 0).applyMatrix4(selectedTile.group.matrixWorld)
+    anchor.project(camera)
+    if (anchor.z > 1) {
+      onArtworkAnchor(null)
+      return
+    }
+    const x = (anchor.x * 0.5 + 0.5) * window.innerWidth
+    const y = (-anchor.y * 0.5 + 0.5) * window.innerHeight + 22
+    onArtworkAnchor({ x, y })
+  }
+
   function frame(now) {
     if (disposed) return
     raf = requestAnimationFrame(frame)
@@ -838,6 +864,7 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
 
     update(delta)
     renderer.render(scene, camera)
+    updateSelectedAnchor()
   }
 
   function showProgress(done, total, gate = total) {

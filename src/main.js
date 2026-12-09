@@ -5,7 +5,7 @@ import { Observer } from 'gsap/Observer'
 import { projectRows } from './projections.js'
 import { createTextureStore } from './texture-store.js'
 import { createIntro } from './intro.js'
-import { createDetailsPanel } from './details.js'
+import { getArtworkInfo } from './artworks.js'
 
 gsap.registerPlugin(Observer)
 
@@ -96,6 +96,8 @@ const ANALYSIS_MIN_ZOOM = CAM_Z
 const ANALYSIS_MAX_ZOOM = 42
 const ANALYSIS_BROWSE_ZOOM = CAM_Z + 2
 const ANALYSIS_FOCUS_DIST = 8
+const JOURNEY_MIN_CAMERA_ZOOM = 0.6
+const JOURNEY_MAX_CAMERA_ZOOM = 3
 
 const LATERAL_OFFSET_RANGE = [-1.1, 1.1]
 const DEPTH_OFFSET_RANGE = [-0.75, 0.75]
@@ -499,15 +501,109 @@ async function init() {
 
   let selectedIntroCollection = 'vangogh'
   let autoScroll = false
-  const details = createDetailsPanel({
-    onOpen() {
-      if (!autoScroll) return
+
+  // Premium hover label shown below the hovered painting.
+  const artworkLabel = document.getElementById('artwork-label')
+  const artworkLabelTitle = document.getElementById('artwork-label-title')
+  const artworkLabelYear = document.getElementById('artwork-label-year')
+  let labelPlane = null
+  let labelPinned = false
+
+  function formatYear(year) {
+    const value = Number.parseFloat(year)
+    return Number.isFinite(value) ? String(Math.floor(value)) : ''
+  }
+
+  function setLabelVisible(visible) {
+    artworkLabel.classList.toggle('is-visible', visible)
+    artworkLabel.setAttribute('aria-hidden', visible ? 'false' : 'true')
+    if (!visible) artworkLabel.style.opacity = ''
+  }
+
+  function showArtworkLabel(plane, { pinned = false } = {}) {
+    if (!plane?.userData?.item) return
+    const item = plane.userData.item
+    const col = COLLECTIONS[item.collectionKey] || collection
+    const info = getArtworkInfo(item, item.collectionKey || col?.key, col)
+    const year = formatYear(info.year ?? item.Year ?? item.year ?? item.Year_Month)
+    artworkLabelTitle.textContent = info.title || item.Title || item.title || ''
+    artworkLabelYear.textContent = year
+    labelPlane = plane
+    labelPinned = pinned
+    setLabelVisible(true)
+    positionArtworkLabel(plane)
+
+    if (pinned && autoScroll) {
       autoScroll = false
       const scrollButton = document.getElementById('scroll-toggle')
       scrollButton?.classList.remove('active')
       if (scrollButton) scrollButton.textContent = 'Scroll'
-    },
-  })
+    }
+  }
+
+  function hideArtworkLabel(force = false) {
+    if (labelPinned && !force) return
+    labelPlane = null
+    labelPinned = false
+    setLabelVisible(false)
+  }
+
+  function positionArtworkLabel(plane) {
+    if (!plane || !artworkLabel.classList.contains('is-visible')) return
+    plane.updateWorldMatrix(true, false)
+    const image = plane.userData.image
+    const baseSize = plane.userData.baseSize || 1
+    // Anchor to the actual rendered bottom edge (includes hover/focus scale)
+    // so the label never overlaps the artwork.
+    const halfH = (image.scale.y * baseSize) / 2
+    const anchor = new THREE.Vector3(0, -halfH, 0).applyMatrix4(plane.matrixWorld)
+    anchor.project(camera)
+
+    // Behind camera: hide to avoid jumping across the screen.
+    if (anchor.z > 1) {
+      artworkLabel.style.opacity = '0'
+      return
+    }
+
+    // Fade away nicely when the painting drifts out of focus.
+    let focusOpacity = 1
+    if (viewMode === 'journey') {
+      // Only fade pinned labels when they drift out of focus; hovered labels
+      // should remain visible while the user is actively pointing at them.
+      if (labelPinned) {
+        const dx = camera.position.x - plane.position.x
+        const dy = camera.position.y - plane.position.y
+        const dz = camera.position.z - plane.position.z
+        const distance = Math.sqrt(dx * dx + dy * dy + dz * dz)
+        const fadeStart = FOCUS_DIST * 0.9
+        const fadeEnd = FOCUS_DIST * 1.8
+        focusOpacity = distance <= fadeStart ? 1 : distance >= fadeEnd ? 0 : 1 - (distance - fadeStart) / (fadeEnd - fadeStart)
+      }
+    } else {
+      const isSelected = analysisFocusIndex >= 0 && plane.userData.index === analysisFocusIndex
+      if (!isSelected) {
+        const dx = camera.position.x - plane.position.x
+        const dy = camera.position.y - plane.position.y
+        const dz = camera.position.z - plane.position.z
+        const distance = Math.sqrt(dx * dx + dy * dy + dz * dz)
+        const fadeStart = ANALYSIS_FOCUS_DIST * 0.9
+        const fadeEnd = ANALYSIS_FOCUS_DIST * 1.9
+        focusOpacity = distance <= fadeStart ? 1 : distance >= fadeEnd ? 0 : 1 - (distance - fadeStart) / (fadeEnd - fadeStart)
+      }
+    }
+    if (focusOpacity <= 0.01) {
+      // Release once fully out of focus so it doesn't linger invisibly.
+      hideArtworkLabel(true)
+      return
+    }
+    artworkLabel.style.opacity = String(focusOpacity)
+
+    const x = (anchor.x * 0.5 + 0.5) * window.innerWidth
+    const y = (-anchor.y * 0.5 + 0.5) * window.innerHeight + 22
+    // Round to whole pixels to avoid sub-pixel shimmer.
+    artworkLabel.style.setProperty('--x', `${Math.round(x)}px`)
+    artworkLabel.style.setProperty('--y', `${Math.round(y)}px`)
+  }
 
   // The intro is a self-contained scene that runs on the shared renderer.
   // Its textures stay in the store, so the journey starts with a warm cache.
@@ -522,12 +618,36 @@ async function init() {
       intro.setJourneyTargets(key === 'mondrian' ? introMondrianTargets : introJourneyTargets)
     },
     onArtworkClick(item, x, y) {
-      const key = item.collectionKey
-      details.open(item, COLLECTIONS[key], { x, y, pinned: true })
+      // During intro, show a pinned label anchored to the selected painting.
+      const col = COLLECTIONS[item.collectionKey]
+      const info = getArtworkInfo(item, item.collectionKey || col?.key, col)
+      const year = formatYear(info.year ?? item.Year ?? item.year ?? item.Year_Month)
+      artworkLabelTitle.textContent = info.title || item.Title || item.title || ''
+      artworkLabelYear.textContent = year
+      labelPlane = null
+      labelPinned = true
+      // Seed position; onArtworkAnchor will keep it anchored to the painting.
+      if (Number.isFinite(x) && Number.isFinite(y)) {
+        artworkLabel.style.setProperty('--x', `${Math.round(x)}px`)
+        artworkLabel.style.setProperty('--y', `${Math.round(y + 22)}px`)
+      }
+      setLabelVisible(true)
+    },
+    onArtworkAnchor(anchor) {
+      if (!anchor) {
+        // Intro cleared selection (or tile left view) — hide the pinned intro label.
+        if (labelPinned && !labelPlane) hideArtworkLabel(true)
+        return
+      }
+      if (!labelPinned || labelPlane) return
+      artworkLabel.style.setProperty('--x', `${Math.round(anchor.x)}px`)
+      artworkLabel.style.setProperty('--y', `${Math.round(anchor.y)}px`)
+      artworkLabel.style.opacity = '1'
     },
   })
   await intro.start()
   selectedIntroCollection = intro.getSelectedCollection?.() || selectedIntroCollection
+  hideArtworkLabel(true)
 
   document.body.classList.remove('intro-active')
   document.body.classList.add('journey-active')
@@ -559,6 +679,7 @@ async function init() {
   let viewMode = 'journey'
   let axesEnabled = true
   let hoveredPlane = null
+  let lastMouse = null
   let targetT = 0
   let journeyRound = 0
   let analysisZoom = 18
@@ -939,7 +1060,7 @@ async function init() {
   }
 
   function buildPlanesForPeriod(periodIndex, { animate = true } = {}) {
-    details.close(true)
+    hideArtworkLabel(true)
     hoveredPlane = null
     hideAnalysisParticles()
     const old = planes.splice(0, planes.length)
@@ -1085,6 +1206,7 @@ async function init() {
     analysisFocusIndex = ((index % total) + total) % total
     const targetPlane = planes[analysisFocusIndex]
     requestPlaneTexture(targetPlane)
+    showArtworkLabel(targetPlane, { pinned: true })
     gsap.to(analysisTarget, {
       x: targetPlane.position.x,
       y: targetPlane.position.y,
@@ -1122,6 +1244,7 @@ async function init() {
       analysisCamTween = null
     }
     analysisFocusIndex = -1
+    hideArtworkLabel(true)
     const camState = { zoom: analysisZoom, yaw: viewYaw, pitch: viewPitch }
     analysisCamTween = gsap.to(camState, {
       zoom: 18,
@@ -1191,9 +1314,13 @@ async function init() {
 
     const previousMode = viewMode
     document.getElementById('app-error').hidden = true
-    details.close(true)
+    hideArtworkLabel(true)
     hoveredPlane = null
     viewMode = mode
+    if (camera.zoom !== 1) {
+      camera.zoom = 1
+      camera.updateProjectionMatrix()
+    }
     updateProjectionControls(mode)
     autoScroll = false
     scrollToggleBtn.classList.remove('active')
@@ -1284,7 +1411,7 @@ duration: 1.8,
   }
 
   // Tap / pinch handling for the journey and analysis views. A tap previews a
-  // work in the scene; a two-finger pinch zooms the analysis view.
+  // work; pinching zooms the current view.
   const raycaster = new THREE.Raycaster()
   const pointerNdc = new THREE.Vector2()
   const activePointers = new Map()
@@ -1309,36 +1436,42 @@ duration: 1.8,
     return plane?.userData?.item ? plane : null
   }
 
-  function showPlanePreview(plane, clientX, clientY, pinned) {
-    const coordinates = viewMode === 'journey'
-      ? null
-      : [plane.position.x, plane.position.y, plane.position.z]
-    details.open(plane.userData.item, collection, {
-      x: clientX,
-      y: clientY,
-      coordinates,
-      projection: viewMode,
-      pinned,
-    })
-  }
-
   function pickPlaneAt(clientX, clientY) {
     const plane = planeAt(clientX, clientY)
     if (!plane) {
       hoveredPlane = null
-      details.close(true)
+      hideArtworkLabel(true)
+      if (viewMode !== 'journey') {
+        analysisFocusIndex = -1
+        gsap.to(analysisTarget, { x: 0, y: 0, z: 0, duration: 0.45, ease: 'power3.out' })
+      }
       return false
     }
 
+    // Toggle off when tapping the already-pinned painting.
+    if (labelPinned && labelPlane === plane) {
+      hideArtworkLabel(true)
+      if (viewMode !== 'journey') {
+        analysisFocusIndex = -1
+        gsap.to(analysisTarget, { x: 0, y: 0, z: 0, duration: 0.45, ease: 'power3.out' })
+      }
+      return true
+    }
+
     hoveredPlane = plane
-    showPlanePreview(plane, clientX, clientY, true)
+    if (viewMode === 'journey') {
+      showArtworkLabel(plane, { pinned: true })
+    } else {
+      focusAnalysisImage(plane.userData.index)
+    }
     return true
   }
 
   function onStagePointerLeave() {
     hoveredPlane = null
+    lastMouse = null
     renderer.domElement.style.cursor = ''
-    details.close()
+    hideArtworkLabel()
   }
 
   function onStagePointerDown(event) {
@@ -1356,11 +1489,11 @@ duration: 1.8,
       pinchState = null
     } else {
       tapState = null
-      if (viewMode !== 'journey') {
-        const points = [...activePointers.values()]
-        pinchState = {
-          spread: Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y),
-        }
+      const points = [...activePointers.values()]
+      pinchState = {
+        spread: Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y),
+        analysisZoom,
+        cameraZoom: camera.zoom,
       }
     }
   }
@@ -1368,12 +1501,17 @@ duration: 1.8,
   function onStagePointerMove(event) {
     if (!activePointers.has(event.pointerId)) {
       if (event.pointerType === 'mouse') {
+        lastMouse = { x: event.clientX, y: event.clientY }
         const plane = planeAt(event.clientX, event.clientY)
         if (plane !== hoveredPlane) {
           hoveredPlane = plane
-          // Hovering only lifts the cursor; the preview opens on click/tap so
-          // the artwork field stays clean while the pointer moves.
           renderer.domElement.style.cursor = plane ? 'pointer' : ''
+          if (plane) {
+            // In projection views, only the focused/enlarged image shows a label.
+            if (!labelPinned && viewMode === 'journey') showArtworkLabel(plane)
+          } else if (!labelPinned) {
+            hideArtworkLabel()
+          }
         }
       }
       return
@@ -1386,25 +1524,33 @@ duration: 1.8,
       }
     }
 
-    if (pinchState && activePointers.size >= 2 && viewMode !== 'journey') {
+    if (pinchState && activePointers.size >= 2) {
       const points = [...activePointers.values()]
       const spread = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y)
       if (pinchState.spread > 0 && spread > 0) {
-        if (analysisCamTween) {
-          analysisCamTween.kill()
-          analysisCamTween = null
-        }
-        analysisZoom = THREE.MathUtils.clamp(
-          analysisZoom * (pinchState.spread / spread),
-          ANALYSIS_MIN_ZOOM,
-          ANALYSIS_MAX_ZOOM
-        )
-        if (analysisZoom > ANALYSIS_BROWSE_ZOOM && analysisFocusIndex !== -1) {
-          analysisFocusIndex = -1
-          gsap.to(analysisTarget, { x: 0, y: 0, z: 0, duration: 0.45, ease: 'power3.out' })
+        if (viewMode === 'journey') {
+          camera.zoom = THREE.MathUtils.clamp(
+            pinchState.cameraZoom * (spread / pinchState.spread),
+            JOURNEY_MIN_CAMERA_ZOOM,
+            JOURNEY_MAX_CAMERA_ZOOM
+          )
+          camera.updateProjectionMatrix()
+        } else {
+          if (analysisCamTween) {
+            analysisCamTween.kill()
+            analysisCamTween = null
+          }
+          analysisZoom = THREE.MathUtils.clamp(
+            pinchState.analysisZoom * (pinchState.spread / spread),
+            ANALYSIS_MIN_ZOOM,
+            ANALYSIS_MAX_ZOOM
+          )
+          if (analysisZoom > ANALYSIS_BROWSE_ZOOM && analysisFocusIndex !== -1) {
+            analysisFocusIndex = -1
+            gsap.to(analysisTarget, { x: 0, y: 0, z: 0, duration: 0.45, ease: 'power3.out' })
+          }
         }
       }
-      pinchState.spread = spread
     }
   }
 
@@ -1435,6 +1581,10 @@ duration: 1.8,
     target: window,
     type: 'wheel,touch,pointer',
     onChange: self => {
+      // Pinching is handled from pointer events; don't reinterpret it as a
+      // vertical journey scroll or an analysis orbit gesture.
+      if (activePointers.size >= 2) return
+
       if (viewMode === 'journey') {
         if (autoScroll) return
         targetT += self.deltaY * SENSITIVITY
@@ -1619,6 +1769,21 @@ duration: 1.8,
       textureFrustum.setFromProjectionMatrix(textureProjectionView)
       for (const plane of planes) maintainPlaneTexture(plane)
     }
+
+    // Keep hover label in sync as the camera moves beneath a stationary cursor.
+    if (!labelPinned && lastMouse) {
+      const plane = planeAt(lastMouse.x, lastMouse.y)
+      if (plane !== hoveredPlane) {
+        hoveredPlane = plane
+        renderer.domElement.style.cursor = plane ? 'pointer' : ''
+        if (plane) {
+          if (viewMode === 'journey') showArtworkLabel(plane)
+        } else {
+          hideArtworkLabel()
+        }
+      }
+    }
+    if (labelPlane) positionArtworkLabel(labelPlane)
 
     renderer.render(scene, camera)
   }
