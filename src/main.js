@@ -1252,6 +1252,8 @@ async function init() {
   let textureTick = 0
   let displayMode = 'images'
   let featurePanelOpen = false
+  let settling = false
+  let pendingBuild = null
 
   const yearExtent = {}
   for (const [key, items] of Object.entries(collectionRows)) {
@@ -1347,6 +1349,10 @@ async function init() {
     selection[axis] = value
     axisXSelect.value = selection.x
     axisYSelect.value = selection.y
+    if (settling) {
+      pendingBuild = 'scatter'
+      return
+    }
     if (viewMode === 'scatter') selectViewMode('scatter')
   }
 
@@ -1926,7 +1932,19 @@ async function init() {
     return planes.length === rows.length && planes.every((plane, index) => plane.userData.item === rows[index])
   }
 
+  function settleBuild() {
+    settling = false
+    const pending = pendingBuild
+    pendingBuild = null
+    if (pending) selectViewMode(pending)
+  }
+
   function buildProjection(mode, coordinates, { animate = true } = {}) {
+    if (settling) {
+      pendingBuild = mode
+      return
+    }
+    settling = true
     const willMorph = animate && canMorphToProjection()
     updateAnalysisParticles(coordinates, rows, { animate: willMorph })
 
@@ -1971,6 +1989,7 @@ async function init() {
       gsap.killTweensOf(analysisTarget)
       gsap.to(analysisTarget, { x: 0, y: 0, z: 0, duration: 0.6, ease: 'power2.out' })
       updateProjectionHud(mode)
+      settleBuild()
       return
     }
 
@@ -1995,6 +2014,7 @@ async function init() {
     gsap.killTweensOf(analysisTarget)
     analysisTarget.set(0, 0, 0)
     updateProjectionHud(mode)
+    gsap.delayedCall(0.4, settleBuild)
   }
 
   function nearestAnalysisIndex() {
@@ -2621,6 +2641,8 @@ duration: 1.8,
     const delta = (now - lastTime) / 1000
     lastTime = now
 
+    try {
+
     if (viewMode === 'journey') {
       if (autoScroll) {
         targetT += AUTO_T_PER_SEC * delta
@@ -2716,6 +2738,15 @@ duration: 1.8,
     if (labelPlane) positionArtworkLabel(labelPlane)
 
     renderer.render(scene, camera)
+    } catch (error) {
+      console.error('Render loop error', error)
+      const message = document.getElementById('app-error')
+      if (message) {
+        message.textContent = 'The display encountered an error and was paused. Reload the page.'
+        message.hidden = false
+      }
+      setPaused(true)
+    }
   }
 
   animate()
@@ -2742,12 +2773,22 @@ duration: 1.8,
 
   renderer.domElement.addEventListener('webglcontextrestored', () => {
     // Textures/geometries are re-uploaded lazily by three.js on next render.
+    camera.aspect = window.innerWidth / window.innerHeight
+    camera.updateProjectionMatrix()
     setPaused(false)
   })
 
   window.addEventListener('pagehide', () => setPaused(true))
   window.addEventListener('pageshow', () => setPaused(document.hidden))
-
+  window.addEventListener('error', event => {
+    if (paused) return
+    console.error('Uncaught error', event.error)
+    const message = document.getElementById('app-error')
+    if (message) {
+      message.textContent = event.message || 'An error occurred.'
+      message.hidden = false
+    }
+  })
 }
 
 init().catch(error => {
