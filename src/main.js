@@ -581,7 +581,7 @@ async function init() {
       }
     } else {
       const isSelected = analysisFocusIndex >= 0 && plane.userData.index === analysisFocusIndex
-      if (!isSelected) {
+      if (!isSelected && labelPinned) {
         const dx = camera.position.x - plane.position.x
         const dy = camera.position.y - plane.position.y
         const dz = camera.position.z - plane.position.z
@@ -604,6 +604,307 @@ async function init() {
     artworkLabel.style.setProperty('--x', `${Math.round(x)}px`)
     artworkLabel.style.setProperty('--y', `${Math.round(y)}px`)
   }
+
+  // ── Full artwork lightbox (double-click) ─────────────────────────────────
+  const lightbox = document.getElementById('artwork-lightbox')
+  const lightboxViewport = document.getElementById('artwork-lightbox-viewport')
+  const lightboxImage = document.getElementById('artwork-lightbox-image')
+  const lightboxTitle = document.getElementById('artwork-lightbox-title')
+  const lightboxMeta = document.getElementById('artwork-lightbox-meta')
+  const lightboxClose = document.getElementById('artwork-lightbox-close')
+  const lightboxState = {
+    open: false,
+    scale: 1,
+    minScale: 1,
+    maxScale: 8,
+    x: 0,
+    y: 0,
+    pointers: new Map(),
+    pinch: null,
+    drag: null,
+    lastTapTime: 0,
+    lastTapX: 0,
+    lastTapY: 0,
+  }
+
+  function isLightboxOpen() {
+    return lightboxState.open
+  }
+
+  function applyLightboxTransform() {
+    lightboxImage.style.transform = `translate(${lightboxState.x}px, ${lightboxState.y}px) scale(${lightboxState.scale})`
+    const zoomed = lightboxState.scale > 1.01
+    lightboxViewport.classList.toggle('is-zoomed', zoomed)
+    lightboxViewport.classList.toggle('is-zoomed-max', lightboxState.scale >= lightboxState.maxScale - 0.05)
+  }
+
+  function resetLightboxTransform() {
+    lightboxState.scale = 1
+    lightboxState.x = 0
+    lightboxState.y = 0
+    lightboxState.pinch = null
+    lightboxState.drag = null
+    lightboxState.pointers.clear()
+    lightboxViewport.classList.remove('is-panning')
+    applyLightboxTransform()
+  }
+
+  function clampLightboxPan() {
+    const rect = lightboxViewport.getBoundingClientRect()
+    // Allow panning within the scaled image bounds, but keep at least a sliver visible.
+    const baseW = lightboxImage.offsetWidth || rect.width
+    const baseH = lightboxImage.offsetHeight || rect.height
+    const scaledW = baseW * lightboxState.scale
+    const scaledH = baseH * lightboxState.scale
+    const maxX = Math.max(0, (scaledW - rect.width) / 2) + rect.width * 0.25
+    const maxY = Math.max(0, (scaledH - rect.height) / 2) + rect.height * 0.25
+    lightboxState.x = THREE.MathUtils.clamp(lightboxState.x, -maxX, maxX)
+    lightboxState.y = THREE.MathUtils.clamp(lightboxState.y, -maxY, maxY)
+  }
+
+  function zoomLightboxAt(clientX, clientY, nextScale) {
+    const rect = lightboxViewport.getBoundingClientRect()
+    const cx = clientX - (rect.left + rect.width / 2)
+    const cy = clientY - (rect.top + rect.height / 2)
+    const prev = lightboxState.scale
+    const scale = THREE.MathUtils.clamp(nextScale, lightboxState.minScale, lightboxState.maxScale)
+    if (Math.abs(scale - prev) < 0.001) return
+    // Zoom toward the pointer position.
+    const ratio = scale / prev
+    lightboxState.x = cx - (cx - lightboxState.x) * ratio
+    lightboxState.y = cy - (cy - lightboxState.y) * ratio
+    lightboxState.scale = scale
+    if (scale <= 1.01) {
+      lightboxState.x = 0
+      lightboxState.y = 0
+      lightboxState.scale = 1
+    } else {
+      clampLightboxPan()
+    }
+    applyLightboxTransform()
+  }
+
+  function openArtworkLightbox(plane) {
+    if (!plane?.userData?.item) return
+    const item = plane.userData.item
+    const col = COLLECTIONS[item.collectionKey] || collection
+    const info = getArtworkInfo(item, item.collectionKey || col?.key, col)
+    const year = formatYear(info.year ?? item.Year ?? item.year ?? item.Year_Month)
+    const filename = item.Filename ?? item.filename ?? ''
+    const url = item.url || `${col.imagePath}${filename}`
+
+    lightboxTitle.textContent = info.title || item.Title || item.title || 'Untitled'
+    const metaParts = [col?.name || info.artist, year].filter(Boolean)
+    lightboxMeta.textContent = metaParts.join(' · ')
+
+    resetLightboxTransform()
+    lightboxImage.classList.remove('is-loaded')
+    lightboxImage.alt = lightboxTitle.textContent
+
+    // Only swap the src when it actually changes so reopening the same work is instant.
+    if (lightboxImage.dataset.src !== url) {
+      lightboxImage.dataset.src = url
+      lightboxImage.removeAttribute('src')
+      lightboxImage.src = url
+    } else if (lightboxImage.complete && lightboxImage.naturalWidth > 0) {
+      lightboxImage.classList.add('is-loaded')
+    }
+
+    lightbox.hidden = false
+    lightbox.setAttribute('aria-hidden', 'false')
+    // Force a layout so the transition runs when opening.
+    lightbox.getBoundingClientRect()
+    lightbox.classList.add('is-open')
+    lightboxState.open = true
+    hoveredPlane = null
+    renderer.domElement.style.cursor = ''
+    clearPendingTap()
+    hideArtworkLabel(true)
+
+    // Pause auto-scroll while inspecting a work.
+    if (autoScroll) {
+      autoScroll = false
+      scrollToggleBtn?.classList.remove('active')
+      if (scrollToggleBtn) scrollToggleBtn.textContent = 'Scroll'
+    }
+  }
+
+  function closeArtworkLightbox() {
+    if (!lightboxState.open) return
+    lightboxState.open = false
+    lightbox.classList.remove('is-open')
+    lightbox.setAttribute('aria-hidden', 'true')
+    lightboxState.pointers.clear()
+    lightboxState.pinch = null
+    lightboxState.drag = null
+    lightboxViewport.classList.remove('is-panning')
+    setTimeout(() => {
+      if (!lightboxState.open) {
+        lightbox.hidden = true
+        // Release the decoded bitmap cost when closed.
+        lightboxImage.removeAttribute('src')
+        lightboxImage.dataset.src = ''
+        lightboxImage.classList.remove('is-loaded')
+        resetLightboxTransform()
+      }
+    }, 230)
+  }
+
+  lightboxImage.addEventListener('load', () => {
+    lightboxImage.classList.add('is-loaded')
+  })
+  lightboxImage.addEventListener('error', () => {
+    lightboxImage.classList.add('is-loaded')
+  })
+
+  lightboxClose.addEventListener('click', closeArtworkLightbox)
+  lightbox.addEventListener('click', event => {
+    if (event.target.closest('[data-lightbox-close]')) closeArtworkLightbox()
+  })
+  window.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && lightboxState.open) closeArtworkLightbox()
+  })
+
+  // Wheel zoom (desktop). Keep it on the viewport so the page doesn't scroll.
+  lightboxViewport.addEventListener('wheel', event => {
+    if (!lightboxState.open) return
+    event.preventDefault()
+    const factor = Math.exp(-event.deltaY * 0.0018)
+    zoomLightboxAt(event.clientX, event.clientY, lightboxState.scale * factor)
+  }, { passive: false })
+
+  // Double-click toggles zoom.
+  lightboxViewport.addEventListener('dblclick', event => {
+    if (!lightboxState.open) return
+    event.preventDefault()
+    if (lightboxState.scale > 1.01) {
+      resetLightboxTransform()
+    } else {
+      zoomLightboxAt(event.clientX, event.clientY, 2.5)
+    }
+  })
+
+  // Pointer drag to pan when zoomed; pinch to zoom on touch.
+  lightboxViewport.addEventListener('pointerdown', event => {
+    if (!lightboxState.open) return
+    if (event.button !== 0 && event.pointerType === 'mouse') return
+    lightboxViewport.setPointerCapture?.(event.pointerId)
+    lightboxState.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+
+    if (lightboxState.pointers.size === 2) {
+      const pts = [...lightboxState.pointers.values()]
+      lightboxState.pinch = {
+        distance: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
+        scale: lightboxState.scale,
+        midX: (pts[0].x + pts[1].x) / 2,
+        midY: (pts[0].y + pts[1].y) / 2,
+      }
+      lightboxState.drag = null
+      return
+    }
+
+    if (lightboxState.scale > 1.01) {
+      lightboxState.drag = {
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        panX: lightboxState.x,
+        panY: lightboxState.y,
+        moved: false,
+      }
+      lightboxViewport.classList.add('is-panning')
+    } else {
+      // Track movement so we don't treat a pan/scroll gesture as a double-tap.
+      lightboxState.drag = {
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        panX: lightboxState.x,
+        panY: lightboxState.y,
+        moved: false,
+      }
+    }
+  })
+
+  lightboxViewport.addEventListener('pointermove', event => {
+    if (!lightboxState.open || !lightboxState.pointers.has(event.pointerId)) return
+    lightboxState.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+
+    if (lightboxState.pointers.size === 2 && lightboxState.pinch) {
+      const pts = [...lightboxState.pointers.values()]
+      const distance = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y)
+      const midX = (pts[0].x + pts[1].x) / 2
+      const midY = (pts[0].y + pts[1].y) / 2
+      if (lightboxState.pinch.distance > 0) {
+        const next = lightboxState.pinch.scale * (distance / lightboxState.pinch.distance)
+        zoomLightboxAt(midX, midY, next)
+        // Apply midpoint translation delta after zoom.
+        const dx = midX - lightboxState.pinch.midX
+        const dy = midY - lightboxState.pinch.midY
+        if (lightboxState.scale > 1.01) {
+          lightboxState.x += dx
+          lightboxState.y += dy
+          clampLightboxPan()
+          applyLightboxTransform()
+        }
+        lightboxState.pinch.midX = midX
+        lightboxState.pinch.midY = midY
+        lightboxState.pinch.scale = lightboxState.scale
+        lightboxState.pinch.distance = distance
+      }
+      return
+    }
+
+    if (lightboxState.drag && lightboxState.drag.id === event.pointerId) {
+      const dx = event.clientX - lightboxState.drag.x
+      const dy = event.clientY - lightboxState.drag.y
+      if (Math.hypot(dx, dy) > 6) lightboxState.drag.moved = true
+      if (lightboxState.scale > 1.01) {
+        lightboxState.x = lightboxState.drag.panX + dx
+        lightboxState.y = lightboxState.drag.panY + dy
+        clampLightboxPan()
+        applyLightboxTransform()
+      }
+    }
+  })
+
+  function endLightboxPointer(event) {
+    const drag = lightboxState.drag
+    const wasDragMoved = Boolean(drag && drag.id === event.pointerId && drag.moved)
+    lightboxState.pointers.delete(event.pointerId)
+    if (drag && drag.id === event.pointerId) {
+      lightboxState.drag = null
+      lightboxViewport.classList.remove('is-panning')
+    }
+    if (lightboxState.pointers.size < 2) {
+      lightboxState.pinch = null
+      // If one pointer remains while zoomed, allow dragging with it.
+      if (lightboxState.pointers.size === 1 && lightboxState.scale > 1.01) {
+        const [id, pt] = [...lightboxState.pointers.entries()][0]
+        lightboxState.drag = { id, x: pt.x, y: pt.y, panX: lightboxState.x, panY: lightboxState.y, moved: false }
+        lightboxViewport.classList.add('is-panning')
+      }
+    }
+
+    // Double-tap to zoom on touch.
+    if (event.type === 'pointerup' && event.pointerType !== 'mouse' && lightboxState.pointers.size === 0) {
+      const now = performance.now()
+      const dx = event.clientX - lightboxState.lastTapX
+      const dy = event.clientY - lightboxState.lastTapY
+      const dt = now - lightboxState.lastTapTime
+      if (!wasDragMoved && dt < 320 && Math.hypot(dx, dy) < 18) {
+        if (lightboxState.scale > 1.01) resetLightboxTransform()
+        else zoomLightboxAt(event.clientX, event.clientY, 2.5)
+        lightboxState.lastTapTime = 0
+      } else {
+        lightboxState.lastTapTime = now
+        lightboxState.lastTapX = event.clientX
+        lightboxState.lastTapY = event.clientY
+      }
+    }
+  }
+  lightboxViewport.addEventListener('pointerup', endLightboxPointer)
+  lightboxViewport.addEventListener('pointercancel', endLightboxPointer)
 
   // The intro is a self-contained scene that runs on the shared renderer.
   // Its textures stay in the store, so the journey starts with a warm cache.
@@ -1475,6 +1776,7 @@ duration: 1.8,
   }
 
   function onStagePointerDown(event) {
+    if (isLightboxOpen()) return
     if (event.pointerType === 'mouse' && event.button !== 0) return
     activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
 
@@ -1485,6 +1787,7 @@ duration: 1.8,
         y: event.clientY,
         time: performance.now(),
         moved: false,
+        pointerType: event.pointerType,
       }
       pinchState = null
     } else {
@@ -1499,6 +1802,7 @@ duration: 1.8,
   }
 
   function onStagePointerMove(event) {
+    if (isLightboxOpen()) return
     if (!activePointers.has(event.pointerId)) {
       if (event.pointerType === 'mouse') {
         lastMouse = { x: event.clientX, y: event.clientY }
@@ -1507,8 +1811,7 @@ duration: 1.8,
           hoveredPlane = plane
           renderer.domElement.style.cursor = plane ? 'pointer' : ''
           if (plane) {
-            // In projection views, only the focused/enlarged image shows a label.
-            if (!labelPinned && viewMode === 'journey') showArtworkLabel(plane)
+            if (!labelPinned) showArtworkLabel(plane)
           } else if (!labelPinned) {
             hideArtworkLabel()
           }
@@ -1554,18 +1857,76 @@ duration: 1.8,
     }
   }
 
+  let pendingTap = null
+  let lastTapOpen = { time: 0, x: 0, y: 0 }
+
+  function clearPendingTap() {
+    if (pendingTap?.timer) clearTimeout(pendingTap.timer)
+    pendingTap = null
+  }
+
   function onStagePointerUp(event) {
+    if (isLightboxOpen()) {
+      activePointers.delete(event.pointerId)
+      return
+    }
     const wasTap = event.type === 'pointerup'
       && tapState
       && tapState.id === event.pointerId
       && !tapState.moved
       && performance.now() - tapState.time < 520
+    const pointerType = tapState?.pointerType || event.pointerType
 
     activePointers.delete(event.pointerId)
     if (activePointers.size < 2) pinchState = null
+    const tapX = tapState?.x ?? event.clientX
+    const tapY = tapState?.y ?? event.clientY
     tapState = null
 
-    if (wasTap) pickPlaneAt(event.clientX, event.clientY)
+    if (!wasTap) return
+
+    // Double-tap (touch/pen) opens the full artwork view.
+    const now = performance.now()
+    const isDoubleTap = pointerType !== 'mouse'
+      && (now - lastTapOpen.time) < 340
+      && Math.hypot(tapX - lastTapOpen.x, tapY - lastTapOpen.y) < 24
+
+    if (isDoubleTap) {
+      clearPendingTap()
+      lastTapOpen = { time: 0, x: 0, y: 0 }
+      const plane = planeAt(event.clientX, event.clientY)
+      if (plane) openArtworkLightbox(plane)
+      return
+    }
+
+    if (pointerType !== 'mouse') {
+      lastTapOpen = { time: now, x: tapX, y: tapY }
+      // Delay single-tap slightly so a double-tap can cancel it.
+      clearPendingTap()
+      pendingTap = {
+        timer: setTimeout(() => {
+          pendingTap = null
+          pickPlaneAt(event.clientX, event.clientY)
+        }, 280),
+      }
+      return
+    }
+
+    // Mouse: delay single click so dblclick can take precedence.
+    clearPendingTap()
+    pendingTap = {
+      timer: setTimeout(() => {
+        pendingTap = null
+        pickPlaneAt(event.clientX, event.clientY)
+      }, 220),
+    }
+  }
+
+  function onStageDoubleClick(event) {
+    if (isLightboxOpen()) return
+    clearPendingTap()
+    const plane = planeAt(event.clientX, event.clientY)
+    if (plane) openArtworkLightbox(plane)
   }
 
   renderer.domElement.addEventListener('pointerdown', onStagePointerDown)
@@ -1573,6 +1934,7 @@ duration: 1.8,
   renderer.domElement.addEventListener('pointerup', onStagePointerUp)
   renderer.domElement.addEventListener('pointercancel', onStagePointerUp)
   renderer.domElement.addEventListener('pointerleave', onStagePointerLeave)
+  renderer.domElement.addEventListener('dblclick', onStageDoubleClick)
 
   const SENSITIVITY = 0.8 / (window.innerHeight * 4)
   const AUTO_SCROLL_DURATION = 10
@@ -1581,6 +1943,7 @@ duration: 1.8,
     target: window,
     type: 'wheel,touch,pointer',
     onChange: self => {
+      if (isLightboxOpen()) return
       // Pinching is handled from pointer events; don't reinterpret it as a
       // vertical journey scroll or an analysis orbit gesture.
       if (activePointers.size >= 2) return
@@ -1606,37 +1969,11 @@ duration: 1.8,
           return
         }
 
-        if (dy < 0) {
-          // Zoom in; once fully zoomed in, continue by browsing through images.
-          if (analysisZoom > ANALYSIS_MIN_ZOOM + 0.01) {
-            analysisZoom = THREE.MathUtils.clamp(analysisZoom + dy * 0.012, ANALYSIS_MIN_ZOOM, ANALYSIS_MAX_ZOOM)
-            if (analysisZoom <= ANALYSIS_MIN_ZOOM + 0.01 && analysisFocusIndex < 0 && planes.length > 0) {
-              focusAnalysisImage(nearestAnalysisIndex())
-            }
-          } else if (planes.length > 0) {
-            analysisZoom = ANALYSIS_MIN_ZOOM
-            if (analysisFocusIndex < 0) focusAnalysisImage(nearestAnalysisIndex())
-            else focusAnalysisImage(analysisFocusIndex + Math.max(1, Math.round(Math.abs(dy) / 80)))
-          }
-        } else if (dy > 0) {
-          // While fully zoomed in, scroll back through images before zooming out.
-          if (analysisFocusIndex >= 0 && analysisZoom <= ANALYSIS_MIN_ZOOM + 0.01) {
-            const steps = Math.max(1, Math.round(Math.abs(dy) / 80))
-            const nextIndex = analysisFocusIndex - steps
-            if (nextIndex >= 0) {
-              focusAnalysisImage(nextIndex)
-            } else {
-              analysisFocusIndex = -1
-              gsap.to(analysisTarget, { x: 0, y: 0, z: 0, duration: 0.45, ease: 'power3.out' })
-              analysisZoom = THREE.MathUtils.clamp(analysisZoom + dy * 0.012, ANALYSIS_MIN_ZOOM, ANALYSIS_MAX_ZOOM)
-            }
-          } else {
-            analysisZoom = THREE.MathUtils.clamp(analysisZoom + dy * 0.012, ANALYSIS_MIN_ZOOM, ANALYSIS_MAX_ZOOM)
-            if (analysisZoom > ANALYSIS_BROWSE_ZOOM && analysisFocusIndex !== -1) {
-              analysisFocusIndex = -1
-              gsap.to(analysisTarget, { x: 0, y: 0, z: 0, duration: 0.45, ease: 'power3.out' })
-            }
-          }
+        // Scroll/trackpad zoom only (no automatic image stepping) for more deliberate control.
+        analysisZoom = THREE.MathUtils.clamp(analysisZoom + dy * 0.012, ANALYSIS_MIN_ZOOM, ANALYSIS_MAX_ZOOM)
+        if (analysisZoom > ANALYSIS_BROWSE_ZOOM && analysisFocusIndex !== -1) {
+          analysisFocusIndex = -1
+          gsap.to(analysisTarget, { x: 0, y: 0, z: 0, duration: 0.45, ease: 'power3.out' })
         }
       } else {
         // Two fingers are a pinch (handled by the stage pointer listeners), not
@@ -1771,16 +2108,19 @@ duration: 1.8,
     }
 
     // Keep hover label in sync as the camera moves beneath a stationary cursor.
-    if (!labelPinned && lastMouse) {
+    if (!labelPinned && lastMouse && !isLightboxOpen()) {
       const plane = planeAt(lastMouse.x, lastMouse.y)
       if (plane !== hoveredPlane) {
         hoveredPlane = plane
         renderer.domElement.style.cursor = plane ? 'pointer' : ''
         if (plane) {
-          if (viewMode === 'journey') showArtworkLabel(plane)
+          showArtworkLabel(plane)
         } else {
           hideArtworkLabel()
         }
+      } else if (plane && !artworkLabel.classList.contains('is-visible')) {
+        // Show label when camera drift brings the hovered plane into focus.
+        showArtworkLabel(plane)
       }
     }
     if (labelPlane) positionArtworkLabel(labelPlane)

@@ -64,12 +64,12 @@
         <span><kbd>Scroll</kbd> zoom</span>
         <span><kbd>WASD</kbd> move</span>
         <span><kbd>Q</kbd><kbd>E</kbd> up / down</span>
-        <span>Tap a work for a preview</span>
+        <span>Double-click a work for full view</span>
       </div>
       <div class="intro-help intro-help--touch">
         <span>Drag to pan</span>
         <span>Pinch to zoom</span>
-        <span>Tap a work for a preview</span>
+        <span>Double-tap a work for full view</span>
       </div>
       <button id="intro-enter" class="intro-enter" type="button">
         <span>Enter Vincent's journey</span>
@@ -118,6 +118,23 @@
     <div id="artwork-label" class="artwork-label" aria-live="polite" aria-hidden="true">
       <p id="artwork-label-title" class="artwork-label-title"></p>
       <p id="artwork-label-year" class="artwork-label-year"></p>
+    </div>
+
+    <div id="artwork-lightbox" class="artwork-lightbox" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-label="Artwork view">
+      <div class="artwork-lightbox-backdrop" data-lightbox-close></div>
+      <figure class="artwork-lightbox-figure">
+        <button type="button" class="artwork-lightbox-close" id="artwork-lightbox-close" aria-label="Close artwork view">
+          <span aria-hidden="true">×</span>
+        </button>
+        <div class="artwork-lightbox-viewport" id="artwork-lightbox-viewport">
+          <img id="artwork-lightbox-image" class="artwork-lightbox-image" alt="" draggable="false">
+        </div>
+        <figcaption class="artwork-lightbox-caption">
+          <p id="artwork-lightbox-title" class="artwork-lightbox-title"></p>
+          <p id="artwork-lightbox-meta" class="artwork-lightbox-meta"></p>
+          <p class="artwork-lightbox-hint" id="artwork-lightbox-hint"><span class="hint-desktop">Scroll to zoom · drag to pan</span><span class="hint-touch">Pinch to zoom · drag to pan</span></p>
+        </figcaption>
+      </figure>
     </div>
 
     <script type="module" src="./src/main.js"></script>
