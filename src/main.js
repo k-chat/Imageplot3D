@@ -111,8 +111,24 @@ const COLLECTIONS = {
     name: 'Vincent van Gogh',
     imagePath: `${BASE}img/vangogh/`,
     dataPath: `${BASE}data/van_gogh_data_2026.txt`,
-    featureFields: ['Year_Month', 'Brightness_Median', 'Saturation_Median'],
-    featureNames: 'year, brightness, and saturation',
+    featureDataPath: `${BASE}data/van_gogh_features_2026.txt`,
+    // A varied, readable starting point across tone, colour, and structure.
+    // The full set of extracted features remains available in the Features panel.
+    defaultFeatureFields: [
+      'Brightness_Median',
+      'Saturation_Median',
+      'brightness_stdev',
+      'saturation_stdev',
+      'hue_median',
+      'hue_stdev',
+      'edge_density',
+      'local_contrast',
+      'brightness_entropy',
+      'pct_horizontal',
+      'pct_vertical',
+      'aspect_ratio',
+    ],
+    defaultAxis: { x: 'Brightness_Median', y: 'Saturation_Median' },
     periods: [
       { key: '1_Early', name: 'Early', years: '1881–1885', label: '1. Early' },
       { key: '2_Paris', name: 'Paris', years: '1886–1888', label: '2. Paris' },
@@ -126,14 +142,184 @@ const COLLECTIONS = {
     name: 'Piet Mondrian',
     imagePath: `${BASE}img/mondrian/`,
     dataPath: `${BASE}data/mondrian_data_2026.txt`,
-    featureFields: ['year', 'brightness_median', 'saturation_median', 'hue_median'],
-    featureNames: 'year, brightness, saturation, and hue',
+    featureDataPath: `${BASE}data/mondrian_features_2026.txt`,
+    defaultFeatureFields: [
+      'brightness_median',
+      'saturation_median',
+      'hue_median',
+      'brightness_stdev',
+      'saturation_stdev',
+      'hue_stdev',
+      'edge_density',
+      'local_contrast',
+      'brightness_entropy',
+      'pct_horizontal',
+      'pct_vertical',
+      'aspect_ratio',
+    ],
+    defaultAxis: { x: 'brightness_median', y: 'saturation_median' },
     periods: [
       { key: '1905-1908', name: 'Early', years: '1905–1908', label: '1. Early', from: 1905, to: 1908 },
       { key: '1909-1912', name: 'Paris', years: '1909–1912', label: '2. Paris', from: 1909, to: 1912 },
       { key: '1913-1917', name: 'Late', years: '1913–1917', label: '3. Late', from: 1913, to: 1917 },
     ],
   },
+}
+
+// Columns that identify a row rather than describe its appearance.
+const ID_FIELD = /^(filename|file|image[\s_-]?id|imageid|id|index)$/i
+const TIME_FIELD = /^(year|year_month|month)$/i
+
+const GRID_LABELS = {
+  TL: 'Top left',
+  TC: 'Top centre',
+  TR: 'Top right',
+  ML: 'Middle left',
+  MC: 'Centre',
+  MR: 'Middle right',
+  BL: 'Bottom left',
+  BC: 'Bottom centre',
+  BR: 'Bottom right',
+}
+
+const FEATURE_GROUPS = [
+  {
+    id: 'basics',
+    label: 'Basics',
+    matches: field => /^(brightness_median|brightness_stdev|saturation_median|saturation_stdev|hue_median|hue_stdev)$/i.test(field),
+  },
+  {
+    id: 'grid',
+    label: 'Composition',
+    matches: field => /^grid_/i.test(field),
+  },
+  {
+    id: 'histogram',
+    label: 'Histograms',
+    matches: field => /^(gray|sat)_hist_/i.test(field),
+  },
+  {
+    id: 'grayscale',
+    label: 'Grayscale',
+    matches: field => /brightness|local_contrast/i.test(field),
+  },
+  {
+    id: 'color',
+    label: 'Colour',
+    matches: field => /saturation|hue|_(red|green|blue)_mean$/i.test(field),
+  },
+  {
+    id: 'structure',
+    label: 'Structure',
+    matches: field => /^(edge_density|pct_horizontal|pct_vertical|pct_diagonal|dominant_angle|aspect_ratio)$/i.test(field),
+  },
+  {
+    id: 'metadata',
+    label: 'Metadata',
+    matches: field => TIME_FIELD.test(field),
+  },
+]
+
+const FEATURE_GROUP_ORDER = ['basics', 'structure', 'grayscale', 'color', 'grid', 'histogram', 'metadata']
+
+function featureGroupFor(field) {
+  return FEATURE_GROUPS.find(group => group.matches(field))?.id || 'other'
+}
+
+function groupLabelFor(id) {
+  return FEATURE_GROUPS.find(group => group.id === id)?.label || 'Other'
+}
+
+function humanizeField(field) {
+  const normalized = field.replace(/^grid_([A-Z]{2})_(.+)$/i, (_, cell, channel) => {
+    return `${GRID_LABELS[cell.toUpperCase()] || cell} ${channel}`
+  })
+  const histogram = normalized.match(/^(gray|sat)_hist_(\d+)$/i)
+  if (histogram) {
+    const channel = histogram[1].toLowerCase() === 'gray' ? 'Tone' : 'Saturation'
+    return `${channel} hist ${Number.parseInt(histogram[2], 10)}`
+  }
+  const labels = {
+    brightness_median: 'Brightness median',
+    brightness_stdev: 'Brightness spread',
+    saturation_median: 'Saturation median',
+    saturation_stdev: 'Saturation spread',
+    hue_median: 'Hue median',
+    hue_stdev: 'Hue spread',
+    brightness_entropy: 'Brightness entropy',
+    hue_entropy: 'Hue entropy',
+    edge_density: 'Edge density',
+    pct_horizontal: 'Horizontal lines %',
+    pct_vertical: 'Vertical lines %',
+    pct_diagonal: 'Diagonal lines %',
+    dominant_angle: 'Dominant angle°',
+    local_contrast: 'Local contrast',
+    aspect_ratio: 'Aspect ratio',
+    red_mean: 'Red mean',
+    green_mean: 'Green mean',
+    blue_mean: 'Blue mean',
+    year: 'Year',
+    year_month: 'Year (continuous)',
+    month: 'Month',
+  }
+  const key = normalized.toLowerCase()
+  if (labels[key]) return labels[key]
+  return normalized
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, character => character.toUpperCase())
+}
+
+function mergeFeatureRows(rows, featureRows) {
+  const featuresByName = new Map()
+  for (const featureRow of featureRows) {
+    const name = (featureRow.filename ?? featureRow.Filename ?? '').trim().toLowerCase()
+    if (name) featuresByName.set(name, featureRow)
+  }
+
+  let merged = 0
+  for (const row of rows) {
+    const name = (row.Filename ?? row.filename ?? '').trim().toLowerCase()
+    const featureRow = featuresByName.get(name)
+    if (!featureRow) continue
+    let added = false
+    for (const [field, value] of Object.entries(featureRow)) {
+      // Keep the hand-curated catalog values; extraction only fills gaps.
+      if (field.toLowerCase() === 'filename' || value === '' || value == null) continue
+      if (Object.keys(row).some(existing => existing.toLowerCase() === field.toLowerCase())) continue
+      row[field] = value
+      added = true
+    }
+    if (added) merged += 1
+  }
+  return merged
+}
+
+function buildNumericFields(rows) {
+  if (rows.length === 0) return []
+  const keys = [...new Set(rows.flatMap(row => Object.keys(row)))]
+  const fields = keys.filter(field => {
+    if (ID_FIELD.test(field)) return false
+    return rows.every(row => {
+      const value = row[field]
+      return value === '' || value == null || Number.isFinite(Number(value))
+    })
+  })
+
+  return fields
+    .map(field => ({
+      field,
+      label: humanizeField(field),
+      group: featureGroupFor(field),
+    }))
+    .sort((a, b) => {
+      const groupIndex = group => {
+        const index = FEATURE_GROUP_ORDER.indexOf(group)
+        return index === -1 ? FEATURE_GROUP_ORDER.length : index
+      }
+      const groupDelta = groupIndex(a.group) - groupIndex(b.group)
+      if (groupDelta !== 0) return groupDelta
+      return a.label.localeCompare(b.label)
+    })
 }
 
 function randomBetween(min, max) {
@@ -277,6 +463,64 @@ function saturationColor(row) {
     (channel + (stops[index + 1][i] - channel) * local) / 255
   )
   return new THREE.Color().setRGB(...channels, THREE.SRGBColorSpace)
+}
+
+// Chronology palette used by the reference ImagePlot: blue → teal → orange →
+// yellow → red. Circles are coloured with this and scaled by their place in the
+// collection's timeline.
+function yearToColor(t) {
+  const value = THREE.MathUtils.clamp(t, 0, 1)
+  let r
+  let g
+  let b
+  if (value <= 0.25) {
+    const s = value / 0.25
+    r = Math.round(20 + s * 0)
+    g = Math.round(50 + s * 160)
+    b = Math.round(190 - s * 30)
+  } else if (value <= 0.5) {
+    const s = (value - 0.25) / 0.25
+    r = Math.round(20 + s * 215)
+    g = Math.round(210 - s * 60)
+    b = Math.round(160 - s * 130)
+  } else if (value <= 0.75) {
+    const s = (value - 0.5) / 0.25
+    r = Math.round(235 + s * 20)
+    g = Math.round(150 + s * 90)
+    b = Math.round(30 - s * 20)
+  } else {
+    const s = (value - 0.75) / 0.25
+    r = Math.round(255 - s * 55)
+    g = Math.round(240 - s * 180)
+    b = Math.round(10 + s * 40)
+  }
+  return new THREE.Color().setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace)
+}
+
+function makeCircleTexture() {
+  const size = 128
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const context = canvas.getContext('2d')
+  const center = size / 2
+  const gradient = context.createRadialGradient(center, center, 0, center, center, center)
+  gradient.addColorStop(0, 'rgba(255,255,255,1)')
+  gradient.addColorStop(0.68, 'rgba(255,255,255,1)')
+  gradient.addColorStop(0.86, 'rgba(255,255,255,0.72)')
+  gradient.addColorStop(1, 'rgba(255,255,255,0)')
+  context.fillStyle = gradient
+  context.fillRect(0, 0, size, size)
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  return texture
+}
+
+function getTimeValue(row, collectionKey) {
+  if (collectionKey === 'vangogh') {
+    return Number.parseFloat(row.Year_Month ?? row.Year ?? row.year)
+  }
+  return Number.parseFloat(row.year ?? row.Year)
 }
 
 const PAPER_COLOR = new THREE.Color(0xf6f3ee)
@@ -450,17 +694,30 @@ async function init() {
     return response.json()
   }
 
-  const [vanGoghPaths, vanGoghText, mondrianText] = await Promise.all([
+  const [vanGoghPaths, vanGoghText, mondrianText, vanGoghFeaturesText, mondrianFeaturesText] = await Promise.all([
     Promise.all(['path1', 'path2', 'path3', 'path4', 'path5'].map(name => fetchJson(`${BASE}paths/${name}.json`))),
     fetchText(COLLECTIONS.vangogh.dataPath),
     fetchText(COLLECTIONS.mondrian.dataPath),
+    fetchText(COLLECTIONS.vangogh.featureDataPath),
+    fetchText(COLLECTIONS.mondrian.featureDataPath),
   ])
   const collectionRows = {
     vangogh: parseTSV(vanGoghText),
     mondrian: parseTSV(mondrianText),
   }
+  const featureRows = {
+    vangogh: parseTSV(vanGoghFeaturesText),
+    mondrian: parseTSV(mondrianFeaturesText),
+  }
   for (const [key, items] of Object.entries(collectionRows)) {
     if (items.length === 0) throw new Error(`The ${key} dataset has no image records.`)
+    const merged = mergeFeatureRows(items, featureRows[key])
+    const numericFields = buildNumericFields(items)
+    COLLECTIONS[key].numericFields = numericFields
+    COLLECTIONS[key].featureFields = numericFields
+      .map(option => option.field)
+      .filter(field => !TIME_FIELD.test(field))
+    console.info(`[ImagePlot] ${key}: ${items.length} works, ${numericFields.length} numeric columns, ${merged} feature rows merged`)
   }
 
   const introItems = buildIntroItems(collectionRows)
@@ -967,6 +1224,9 @@ async function init() {
   const analysisAxisX = document.getElementById('analysis-axis-x')
   const analysisAxisY = document.getElementById('analysis-axis-y')
   const analysisAxisZ = document.getElementById('analysis-axis-z')
+  const axisPicker = document.getElementById('axis-picker')
+  const axisXSelect = document.getElementById('axis-x')
+  const axisYSelect = document.getElementById('axis-y')
 
   let collectionKey = 'vangogh'
   let collection = COLLECTIONS[collectionKey]
@@ -990,6 +1250,218 @@ async function init() {
   let analysisCamTween = null
   const analysisTarget = new THREE.Vector3(0, 0, 0)
   let textureTick = 0
+  let displayMode = 'images'
+  let featurePanelOpen = false
+
+  const yearExtent = {}
+  for (const [key, items] of Object.entries(collectionRows)) {
+    const values = items.map(item => getTimeValue(item, key)).filter(Number.isFinite)
+    yearExtent[key] = {
+      min: values.length ? Math.min(...values) : 0,
+      max: values.length ? Math.max(...values) : 1,
+    }
+  }
+  const circleTexture = makeCircleTexture()
+
+  const featureSelection = {}
+  const axisSelection = {}
+  for (const [key, config] of Object.entries(COLLECTIONS)) {
+    const available = new Set(config.numericFields.map(option => option.field))
+    const preferred = config.defaultFeatureFields.filter(field => available.has(field))
+    featureSelection[key] = preferred.length >= 2
+      ? preferred
+      : config.featureFields.slice(0, 12)
+    const fields = config.numericFields.map(option => option.field)
+    const x = available.has(config.defaultAxis.x) ? config.defaultAxis.x : fields[0]
+    const y = available.has(config.defaultAxis.y) && config.defaultAxis.y !== x
+      ? config.defaultAxis.y
+      : fields.find(field => field !== x) ?? x
+    axisSelection[key] = { x, y }
+  }
+
+  const displayPicker = document.getElementById('display-picker')
+  const featureToggleBtn = document.getElementById('feature-toggle')
+  const featurePanel = document.getElementById('feature-panel')
+  const featureList = document.getElementById('feature-list')
+  const featureChips = document.getElementById('feature-chips')
+  const featureCount = document.getElementById('feature-count')
+  const featureSelectedCount = document.getElementById('feature-selected-count')
+  const featureHint = document.getElementById('feature-hint')
+  const featureApplyBtn = document.getElementById('feature-apply')
+
+  function currentAxisSelection() {
+    return axisSelection[collectionKey]
+  }
+
+  function axisLabelFor(field) {
+    return collection.numericFields.find(option => option.field === field)?.label || field
+  }
+
+  function currentFeatures() {
+    const available = new Set(collection.numericFields.map(option => option.field))
+    return featureSelection[collectionKey].filter(field => available.has(field))
+  }
+
+  function featureSignature(features = currentFeatures()) {
+    return [...features].sort().join('|')
+  }
+
+  function updateAxisOptions() {
+    const fields = collection.numericFields
+    if (fields.length === 0) return
+    const selection = currentAxisSelection()
+    if (!fields.some(option => option.field === selection.x)) selection.x = fields[0].field
+    if (!fields.some(option => option.field === selection.y) || selection.y === selection.x) {
+      selection.y = fields.find(option => option.field !== selection.x)?.field ?? selection.x
+    }
+
+    const groups = new Map()
+    for (const option of fields) {
+      if (!groups.has(option.group)) groups.set(option.group, [])
+      groups.get(option.group).push(option)
+    }
+
+    const buildOptions = () => [...groups.entries()].map(([group, options]) => {
+      const optgroup = document.createElement('optgroup')
+      optgroup.label = groupLabelFor(group)
+      for (const option of options) {
+        const item = document.createElement('option')
+        item.value = option.field
+        item.textContent = option.label
+        optgroup.appendChild(item)
+      }
+      return optgroup
+    })
+
+    for (const [select, axis] of [[axisXSelect, 'x'], [axisYSelect, 'y']]) {
+      select.replaceChildren(...buildOptions())
+      select.value = selection[axis]
+    }
+  }
+
+  function applyScatterAxis(axis, value) {
+    const selection = currentAxisSelection()
+    const otherAxis = axis === 'x' ? 'y' : 'x'
+    // Keep the two axes distinct: choosing the opposite feature swaps them.
+    if (value === selection[otherAxis]) selection[otherAxis] = selection[axis]
+    selection[axis] = value
+    axisXSelect.value = selection.x
+    axisYSelect.value = selection.y
+    if (viewMode === 'scatter') selectViewMode('scatter')
+  }
+
+  function updateFeatureSummary() {
+    const selected = featureSelection[collectionKey]
+    const canProject = selected.length >= 2
+    if (featureCount) featureCount.textContent = String(selected.length)
+    if (featureSelectedCount) {
+      featureSelectedCount.textContent = `${selected.length} of ${collection.numericFields.length} columns`
+    }
+    if (featureHint) {
+      featureHint.textContent = canProject
+        ? 'Selected columns feed PCA, t-SNE, and UMAP. Axis pickers use every numeric column.'
+        : 'Select at least two features to run a projection.'
+      featureHint.classList.toggle('is-error', !canProject)
+    }
+    if (featureApplyBtn) {
+      featureApplyBtn.disabled = !canProject || viewMode === 'scatter'
+    }
+  }
+
+  function renderFeaturePanel() {
+    const selected = new Set(featureSelection[collectionKey])
+    if (featureChips) {
+      featureChips.replaceChildren(...FEATURE_GROUPS.map(group => {
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.className = 'feature-chip'
+        button.textContent = group.label
+        button.addEventListener('click', () => {
+          const matches = collection.numericFields
+            .filter(option => group.matches(option.field))
+            .map(option => option.field)
+          featureSelection[collectionKey] = matches
+          renderFeaturePanel()
+        })
+        return button
+      }))
+    }
+
+    if (featureList) {
+      const groups = new Map()
+      for (const option of collection.numericFields) {
+        if (!groups.has(option.group)) groups.set(option.group, [])
+        groups.get(option.group).push(option)
+      }
+      const sections = []
+      for (const [group, options] of groups) {
+        const section = document.createElement('div')
+        section.className = 'feature-group'
+        const heading = document.createElement('p')
+        heading.className = 'feature-group-label'
+        heading.textContent = groupLabelFor(group)
+        section.appendChild(heading)
+        for (const option of options) {
+          const label = document.createElement('label')
+          label.className = 'feature-item'
+          const input = document.createElement('input')
+          input.type = 'checkbox'
+          input.checked = selected.has(option.field)
+          input.addEventListener('change', () => {
+            const list = featureSelection[collectionKey]
+            if (input.checked) {
+              if (!list.includes(option.field)) featureSelection[collectionKey] = [...list, option.field]
+            } else {
+              featureSelection[collectionKey] = list.filter(field => field !== option.field)
+            }
+            updateFeatureSummary()
+          })
+          const text = document.createElement('span')
+          text.textContent = option.label
+          text.title = option.field
+          label.append(input, text)
+          section.appendChild(label)
+        }
+        sections.push(section)
+      }
+      featureList.replaceChildren(...sections)
+    }
+    updateFeatureSummary()
+  }
+
+  function setFeaturePanelOpen(open) {
+    featurePanelOpen = open
+    if (featurePanel) featurePanel.hidden = !open
+    if (featureToggleBtn) {
+      featureToggleBtn.setAttribute('aria-expanded', String(open))
+      featureToggleBtn.classList.toggle('is-active', open)
+    }
+  }
+
+  function applyDisplayVisibility(plane) {
+    const showImages = displayMode === 'images'
+    if (plane.userData.image) plane.userData.image.visible = showImages
+    if (plane.userData.border) plane.userData.border.visible = showImages
+    if (plane.userData.circle) plane.userData.circle.visible = !showImages
+  }
+
+  function setDisplayMode(mode) {
+    if (mode !== 'images' && mode !== 'circles') return
+    displayMode = mode
+    for (const plane of planes) applyDisplayVisibility(plane)
+    displayPicker?.querySelectorAll('.display-btn').forEach(button => {
+      const active = button.dataset.displayMode === mode
+      button.classList.toggle('active', active)
+      button.setAttribute('aria-pressed', String(active))
+    })
+  }
+
+  function yearTFor(item) {
+    const extent = yearExtent[collectionKey]
+    const value = getTimeValue(item, collectionKey)
+    if (!Number.isFinite(value)) return 0.5
+    return THREE.MathUtils.clamp((value - extent.min) / (extent.max - extent.min || 1), 0, 1)
+  }
 
   function applyTextureToPlane(plane, texture) {
     const size = plane.userData.baseSize
@@ -1147,13 +1619,18 @@ async function init() {
     return setter
   }
 
+  function planeMaterials(plane) {
+    return [plane.userData.image?.material, plane.userData.border?.material, plane.userData.circle?.material]
+      .filter(Boolean)
+  }
+
   function disposeObject(object) {
     object.userData.disposed = true
     object.traverse(child => {
-      if (!child.isMesh) return
-      child.geometry?.dispose()
+      if (!child.material) return
+      if (child.isMesh) child.geometry?.dispose()
       if (Array.isArray(child.material)) child.material.forEach(m => m.dispose())
-      else child.material?.dispose()
+      else child.material.dispose()
     })
   }
 
@@ -1162,8 +1639,7 @@ async function init() {
       gsap.killTweensOf(plane.position)
       gsap.killTweensOf(plane.scale)
       gsap.killTweensOf(plane.rotation)
-      if (plane.userData.image?.material) gsap.killTweensOf(plane.userData.image.material)
-      if (plane.userData.border?.material) gsap.killTweensOf(plane.userData.border.material)
+      for (const material of planeMaterials(plane)) gsap.killTweensOf(material)
       scene.remove(plane)
       disposeObject(plane)
     }
@@ -1171,14 +1647,14 @@ async function init() {
   }
 
   function setPlaneFocusStyle(plane, focused) {
-    const materials = [plane.userData.image?.material, plane.userData.border?.material].filter(Boolean)
-    for (const material of materials) {
+    for (const material of planeMaterials(plane)) {
       material.depthTest = !focused
       material.depthWrite = !focused
     }
     plane.renderOrder = focused ? 10 : 0
     if (plane.userData.image) plane.userData.image.renderOrder = focused ? 11 : 1
     if (plane.userData.border) plane.userData.border.renderOrder = focused ? 10 : 0
+    if (plane.userData.circle) plane.userData.circle.renderOrder = focused ? 11 : 2
   }
 
   function makePlane(item, size) {
@@ -1209,13 +1685,32 @@ async function init() {
     image.position.z = 0.001
     image.renderOrder = 1
 
+    // Circles mode mirrors the reference plot: each work becomes a soft disc
+    // coloured and sized by its place in the collection's timeline.
+    const timeline = yearTFor(item)
+    const circleScale = size * (0.5 + timeline * 0.7)
+    const circleMaterial = new THREE.SpriteMaterial({
+      map: circleTexture,
+      color: yearToColor(timeline),
+      transparent: true,
+      depthWrite: false,
+      opacity: 1,
+    })
+    const circle = new THREE.Sprite(circleMaterial)
+    circle.scale.set(circleScale, circleScale, 1)
+    circle.position.z = 0.002
+    circle.renderOrder = 2
+
     const group = new THREE.Group()
     group.add(border)
     group.add(image)
+    group.add(circle)
     group.userData.item = item
     group.userData.image = image
     group.userData.border = border
     group.userData.material = material
+    group.userData.circle = circle
+    group.userData.circleMaterial = circleMaterial
     group.userData.baseSize = size
     group.userData.url = url
     group.userData.tint = tint
@@ -1229,6 +1724,8 @@ async function init() {
 
     image.userData.plane = group
     border.userData.plane = group
+    circle.userData.plane = group
+    applyDisplayVisibility(group)
 
     // The texture is requested lazily in animate() once the plane is near the
     // camera, so a 776-plane projection does not queue every download at once.
@@ -1251,9 +1748,17 @@ async function init() {
   }
 
   function updateProjectionHud(mode) {
-    const labels = { pca: 'PCA', tsne: 't-SNE', umap: 'UMAP' }
+    const labels = { scatter: 'Scatter', pca: 'PCA', tsne: 't-SNE', umap: 'UMAP' }
     document.getElementById('period-name').textContent = labels[mode]
-    document.getElementById('period-meta').textContent = `${rows.length} works · ${collection.featureNames}`
+    if (mode === 'scatter') {
+      const selection = currentAxisSelection()
+      document.getElementById('period-meta').textContent =
+        `${rows.length} works · ${axisLabelFor(selection.x)} vs ${axisLabelFor(selection.y)}`
+      return
+    }
+    const features = currentFeatures()
+    document.getElementById('period-meta').textContent =
+      `${rows.length} works · ${features.length} selected feature${features.length === 1 ? '' : 's'}`
   }
 
   function renderPeriodButtons() {
@@ -1281,16 +1786,14 @@ async function init() {
   }
 
   function fadePlaneMaterials(plane, opacity, duration = 0.45, delay = 0) {
-    const materials = [plane.userData.image?.material, plane.userData.border?.material].filter(Boolean)
-    for (const material of materials) {
+    for (const material of planeMaterials(plane)) {
       gsap.killTweensOf(material)
       gsap.to(material, { opacity, duration, delay, ease: 'power2.out' })
     }
   }
 
   function fadeInPlane(plane, delay = 0) {
-    const materials = [plane.userData.image?.material, plane.userData.border?.material].filter(Boolean)
-    for (const material of materials) {
+    for (const material of planeMaterials(plane)) {
       material.transparent = true
       material.opacity = 0
       gsap.to(material, { opacity: 1, duration: 0.55, delay, ease: 'power2.out' })
@@ -1304,8 +1807,7 @@ async function init() {
       gsap.killTweensOf(plane.position)
       gsap.killTweensOf(plane.scale)
       gsap.killTweensOf(plane.rotation)
-      const materials = [plane.userData.image?.material, plane.userData.border?.material].filter(Boolean)
-      for (const material of materials) {
+      for (const material of planeMaterials(plane)) {
         gsap.killTweensOf(material)
         gsap.to(material, {
           opacity: 0,
@@ -1335,8 +1837,7 @@ async function init() {
       gsap.killTweensOf(plane.position)
       gsap.killTweensOf(plane.scale)
       gsap.killTweensOf(plane.rotation)
-      if (plane.userData.image?.material) gsap.killTweensOf(plane.userData.image.material)
-      if (plane.userData.border?.material) gsap.killTweensOf(plane.userData.border.material)
+      for (const material of planeMaterials(plane)) gsap.killTweensOf(material)
       scene.remove(plane)
       disposeObject(plane)
     }
@@ -1401,9 +1902,22 @@ async function init() {
   }
 
   function getProjection(mode) {
-    const key = `${collectionKey}:${mode}`
+    if (mode === 'scatter') {
+      const selection = currentAxisSelection()
+      const key = `${collectionKey}:scatter:${selection.x}:${selection.y}`
+      if (!projectionCache.has(key)) {
+        projectionCache.set(key, projectRows(rows, [selection.x, selection.y], mode))
+      }
+      return projectionCache.get(key)
+    }
+
+    const features = currentFeatures()
+    if (features.length < 2) {
+      throw new Error('Select at least two features in the Features panel before running this projection.')
+    }
+    const key = `${collectionKey}:${mode}:${featureSignature(features)}`
     if (!projectionCache.has(key)) {
-      projectionCache.set(key, projectRows(rows, collection.featureFields, mode))
+      projectionCache.set(key, projectRows(rows, features, mode))
     }
     return projectionCache.get(key)
   }
@@ -1506,7 +2020,7 @@ async function init() {
     const total = planes.length
     analysisFocusIndex = ((index % total) + total) % total
     const targetPlane = planes[analysisFocusIndex]
-    requestPlaneTexture(targetPlane)
+    if (displayMode === 'images') requestPlaneTexture(targetPlane)
     showArtworkLabel(targetPlane, { pinned: true })
     gsap.to(analysisTarget, {
       x: targetPlane.position.x,
@@ -1519,7 +2033,9 @@ async function init() {
 
   function updateProjectionControls(mode) {
     const active = mode !== 'journey'
+    const selection = currentAxisSelection()
     const labels = {
+      scatter: [axisLabelFor(selection.x), axisLabelFor(selection.y)],
       pca: ['PCA 1', 'PCA 2'],
       tsne: ['t-SNE 1', 't-SNE 2'],
       umap: ['UMAP 1', 'UMAP 2'],
@@ -1530,12 +2046,23 @@ async function init() {
     analysisAxesToggle?.setAttribute('aria-pressed', String(axesEnabled))
     analysisAxesToggle?.classList.toggle('is-active', axesEnabled)
     analysisToolbar.hidden = !active
+    analysisToolbar.classList.toggle('is-scatter', mode === 'scatter')
+    axisPicker.hidden = mode !== 'scatter'
+    if (displayPicker) displayPicker.hidden = !active
+    if (featureToggleBtn) featureToggleBtn.hidden = !active
+    if (!active) setFeaturePanelOpen(false)
     analysisResetButton.hidden = !active
     analysisAxes.visible = showAxes
     analysisAxisLabels.hidden = !showAxes
     analysisAxisX.textContent = xLabel
     analysisAxisY.textContent = yLabel
-    analysisAxisZ.textContent = zLabel
+    analysisAxisZ.textContent = mode === 'scatter' ? '' : zLabel
+    analysisAxisZ.hidden = mode === 'scatter'
+    const applyLabel = { pca: 'PCA', tsne: 't-SNE', umap: 'UMAP' }[mode]
+    if (featureApplyBtn) {
+      featureApplyBtn.textContent = applyLabel ? `Apply to ${applyLabel}` : 'Apply features'
+    }
+    updateFeatureSummary()
   }
 
   function resetAnalysisView() {
@@ -1636,6 +2163,9 @@ async function init() {
     })
 
     if (mode === 'journey') {
+      // The display toggle lives in the analysis toolbar, so Journey always
+      // returns to thumbnails rather than trapping the view in Circles mode.
+      if (displayMode !== 'images') setDisplayMode('images')
       hideAnalysisParticles()
       if (analysisCamTween) analysisCamTween.kill()
       renderPeriodButtons()
@@ -1644,8 +2174,17 @@ async function init() {
       return
     }
 
-    document.getElementById('projection-note').textContent =
-      `Projection uses catalog metadata: ${collection.featureNames}.`
+    const projectionNote = document.getElementById('projection-note')
+    if (mode === 'scatter') {
+      const selection = currentAxisSelection()
+      projectionNote.textContent =
+        `${axisLabelFor(selection.x)} (X) vs ${axisLabelFor(selection.y)} (Y) · each axis min–max normalised`
+    } else {
+      const features = currentFeatures()
+      const method = { pca: 'PCA', tsne: 't-SNE', umap: 'UMAP' }[mode] || mode
+      projectionNote.textContent =
+        `${method} across ${features.length} selected feature${features.length === 1 ? '' : 's'} · open Features to refine the set`
+    }
 
     const switchingBetweenProjections = previousMode !== 'journey'
     if (!switchingBetweenProjections) {
@@ -1689,6 +2228,8 @@ duration: 1.8,
     currentPathIndex = 0
     curve = buildCurve(pathRaws[0])
     focusTGate = (FOCUS_DIST * 1.5) / curve.getLength()
+    updateAxisOptions()
+    renderFeaturePanel()
 
     document.querySelectorAll('.collection-btn').forEach(button => {
       const active = button.dataset.collection === key
@@ -1705,6 +2246,8 @@ duration: 1.8,
   }
 
   updateArtistHud()
+  updateAxisOptions()
+  renderFeaturePanel()
   renderPeriodButtons()
   buildPlanesForPeriod(0, { animate: false })
   if (selectedIntroCollection !== collectionKey) {
@@ -1729,10 +2272,11 @@ duration: 1.8,
     camera.updateMatrixWorld()
     raycaster.setFromCamera(pointerNdc, camera)
 
-    const meshes = planes
+    const targets = planes
       .filter(plane => !plane.userData.disposed)
-      .map(plane => plane.userData.image)
-    const hit = raycaster.intersectObjects(meshes, false)[0]
+      .map(plane => displayMode === 'circles' ? plane.userData.circle : plane.userData.image)
+      .filter(Boolean)
+    const hit = raycaster.intersectObjects(targets, false)[0]
     const plane = hit?.object?.userData?.plane
     return plane?.userData?.item ? plane : null
   }
@@ -2013,6 +2557,49 @@ duration: 1.8,
   document.querySelectorAll('.mode-btn').forEach(button => {
     button.addEventListener('click', () => selectViewMode(button.dataset.viewMode))
   })
+  axisXSelect.addEventListener('change', () => applyScatterAxis('x', axisXSelect.value))
+  axisYSelect.addEventListener('change', () => applyScatterAxis('y', axisYSelect.value))
+
+  displayPicker?.addEventListener('click', event => {
+    const button = event.target.closest('.display-btn')
+    if (!button) return
+    setDisplayMode(button.dataset.displayMode)
+  })
+
+  featureToggleBtn?.addEventListener('click', () => setFeaturePanelOpen(!featurePanelOpen))
+  document.getElementById('feature-close')?.addEventListener('click', () => setFeaturePanelOpen(false))
+  document.getElementById('feature-all')?.addEventListener('click', () => {
+    featureSelection[collectionKey] = collection.numericFields.map(option => option.field)
+    renderFeaturePanel()
+  })
+  document.getElementById('feature-none')?.addEventListener('click', () => {
+    featureSelection[collectionKey] = []
+    renderFeaturePanel()
+  })
+  featureApplyBtn?.addEventListener('click', () => {
+    if (viewMode === 'journey' || viewMode === 'scatter') return
+    if (currentFeatures().length < 2) {
+      featureHint.textContent = 'Select at least two features to run a projection.'
+      featureHint.classList.add('is-error')
+      return
+    }
+    const previousLabel = featureApplyBtn.textContent
+    featureApplyBtn.disabled = true
+    featureApplyBtn.textContent = 'Computing…'
+    // Projections are synchronous; wait two frames so the button state paints
+    // before a large t-SNE run blocks the main thread.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      try {
+        selectViewMode(viewMode)
+      } finally {
+        featureApplyBtn.textContent = previousLabel
+        updateFeatureSummary()
+      }
+    }))
+  })
+  window.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && featurePanelOpen) setFeaturePanelOpen(false)
+  })
   periodButtons.addEventListener('click', event => {
     const button = event.target.closest('.path-btn')
     if (!button) return
@@ -2104,7 +2691,10 @@ duration: 1.8,
       camera.updateMatrixWorld()
       textureProjectionView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
       textureFrustum.setFromProjectionMatrix(textureProjectionView)
-      for (const plane of planes) maintainPlaneTexture(plane)
+      // Circles do not need thumbnails, so hold the network while they are visible.
+      if (displayMode === 'images') {
+        for (const plane of planes) maintainPlaneTexture(plane)
+      }
     }
 
     // Keep hover label in sync as the camera moves beneath a stationary cursor.

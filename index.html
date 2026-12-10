@@ -13,10 +13,47 @@
   <body class="intro-active">
     <div id="canvas-container">
       <div id="analysis-toolbar" class="detail-analysis-toolbar" aria-label="Projection controls" hidden>
+        <div id="axis-picker" class="axis-picker" aria-label="Scatter axes" hidden>
+          <label class="axis-select">
+            <span class="axis-select-label">X</span>
+            <select id="axis-x" aria-label="X axis feature"></select>
+          </label>
+          <label class="axis-select">
+            <span class="axis-select-label">Y</span>
+            <select id="axis-y" aria-label="Y axis feature"></select>
+          </label>
+        </div>
+        <div id="display-picker" class="display-picker" role="group" aria-label="Display mode">
+          <button type="button" class="display-btn active" data-display-mode="images" aria-pressed="true" title="Show artwork thumbnails">Images</button>
+          <button type="button" class="display-btn" data-display-mode="circles" aria-pressed="false" title="Show year-coloured circles">Circles</button>
+        </div>
+        <button id="feature-toggle" class="detail-analysis-toggle feature-toggle" type="button" aria-expanded="false" aria-controls="feature-panel">
+          <span>Features</span>
+          <span id="feature-count" class="feature-count">0</span>
+        </button>
         <button id="analysis-show-axes" class="detail-analysis-toggle" type="button" aria-pressed="true">
           <span>Show axes</span>
         </button>
       </div>
+      <aside id="feature-panel" class="feature-panel" aria-label="Projection features" hidden>
+        <header class="feature-panel-head">
+          <div>
+            <p class="feature-panel-title">Features</p>
+            <p id="feature-selected-count" class="feature-panel-sub">0 of 0 columns</p>
+          </div>
+          <div class="feature-panel-actions">
+            <button id="feature-all" type="button" class="feature-text-btn">All</button>
+            <button id="feature-none" type="button" class="feature-text-btn">None</button>
+            <button id="feature-close" type="button" class="feature-close" aria-label="Close feature panel">×</button>
+          </div>
+        </header>
+        <div id="feature-chips" class="feature-chips" role="group" aria-label="Feature groups"></div>
+        <div id="feature-list" class="feature-list" role="group" aria-label="Numeric columns"></div>
+        <footer class="feature-panel-foot">
+          <p id="feature-hint" class="feature-hint"></p>
+          <button id="feature-apply" type="button" class="feature-apply">Apply features</button>
+        </footer>
+      </aside>
       <div id="analysis-axis-labels" class="analysis-axis-labels" aria-hidden="true" hidden>
         <span id="analysis-axis-x" class="analysis-axis-x">t-SNE 1</span>
         <span id="analysis-axis-y" class="analysis-axis-y">t-SNE 2</span>
@@ -96,6 +133,7 @@
 
     <nav class="mode-switcher" aria-label="Image arrangement">
       <button class="mode-btn active" type="button" data-view-mode="journey" aria-pressed="true" title="Travel through works in chronological order">Journey</button>
+      <button class="mode-btn" type="button" data-view-mode="scatter" aria-pressed="false" title="Plot works by two visual features">Scatter</button>
       <button class="mode-btn" type="button" data-view-mode="pca" aria-pressed="false" title="Arrange works by principal components">PCA</button>
       <button class="mode-btn" type="button" data-view-mode="tsne" aria-pressed="false" title="Arrange works by t-SNE">t-SNE</button>
       <button class="mode-btn" type="button" data-view-mode="umap" aria-pressed="false" title="Arrange works by UMAP">UMAP</button>

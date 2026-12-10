@@ -179,6 +179,20 @@ function computeTSNE(matrix) {
   return normalizeEmbedding(points)
 }
 
+function computeScatter(matrix) {
+  // Plot the two chosen columns directly. Each axis is scaled independently to
+  // fill the gallery grid, so features with different units stay comparable.
+  const columns = [0, 1].map(column => {
+    const values = matrix.map(row => row[column])
+    const min = Math.min(...values)
+    const max = Math.max(...values)
+    const span = max - min || 1
+    return values.map(value => ((value - min) / span - 0.5) * 13)
+  })
+
+  return columns[0].map((x, index) => [x, columns[1][index], 0])
+}
+
 function computeUMAP(matrix) {
   const normalized = normalizeFeatures(matrix)
   const count = normalized.length
@@ -273,6 +287,10 @@ export function projectRows(rows, fields, method) {
     return value
   }))
 
+  if (method === 'scatter') {
+    if (fields.length !== 2) throw new Error('A scatter plot needs exactly two axis features.')
+    return computeScatter(matrix)
+  }
   if (method === 'pca') return computePCA(matrix)
   if (method === 'tsne') return computeTSNE(matrix)
   if (method === 'umap') return computeUMAP(matrix)
