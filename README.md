@@ -4,6 +4,14 @@ An immersive 3D gallery for exploring Van Gogh and Mondrian collections in the b
 
 **Live demo:** https://k-chat.github.io/Imageplot3D/
 
+## Screenshots
+
+![Intro gallery](screenshots/intro.png)
+
+![Journey view](screenshots/journey.png)
+
+![Scatter projection view](screenshots/scatter.png)
+
 ## Features
 
 - **Endless intro gallery** — a pannable/zoomable 3D field of artworks with depth, parallax, and on-demand texture streaming.
