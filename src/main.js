@@ -2657,7 +2657,7 @@ duration: 1.8,
         journeyRound = round
       }
 
-      const t = ((1 - camProxy.t) % 1 + 1) % 1
+      const t = ((camProxy.t % 1) + 1) % 1
       const pathPosition = curve.getPoint(t)
       if (!gsap.isTweening(camPos)) {
         camPos.x = pathPosition.x
