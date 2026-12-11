@@ -320,6 +320,24 @@ body.intro-active canvas:active {
   color: var(--muted);
 }
 
+.intro-selected-artist {
+  margin-top: 0.85rem;
+  min-height: 1.2em;
+  font-size: clamp(0.8rem, 1.3vw, 1rem);
+  font-weight: 500;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: #5f5d58;
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 0.35s ease, transform 0.35s ease;
+}
+
+.intro-selected-artist.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
 .intro-sub {
   max-width: 33rem;
   margin: 1.35rem auto 0;
@@ -385,8 +403,11 @@ body.intro-active canvas:active {
   right: 1.5rem;
   bottom: 2.45rem;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
-  gap: 1rem;
+  gap: 0.45rem 1rem;
+  max-width: 28rem;
   color: #8a8782;
   font-size: 0.6rem;
   letter-spacing: 0.08em;

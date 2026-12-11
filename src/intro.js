@@ -96,6 +96,7 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
   const enterButton = document.getElementById('intro-enter')
   const artistButtons = [...document.querySelectorAll('.intro-artist-btn[data-collection]')]
   const introSub = document.getElementById('intro-sub')
+  const introSelectedArtist = document.getElementById('intro-selected-artist')
 
   const scene = new THREE.Scene()
   scene.background = new THREE.Color(PAPER)
@@ -716,13 +717,16 @@ export function createIntro({ renderer, items, textureStore, journeyTargets = []
     }
 
     if (introSub) {
-      introSub.textContent = collectionKey === 'mondrian'
-        ? 'Mondrian selected. Drift through the field, then enter the journey.'
-        : 'Vincent van Gogh selected. Drift through the field, then enter the journey.'
+      introSub.textContent = 'Drift through the field, then enter the journey.'
+    }
+
+    if (introSelectedArtist) {
+      introSelectedArtist.textContent = collectionKey === 'mondrian' ? 'Piet Mondrian' : 'Vincent van Gogh'
+      introSelectedArtist.classList.add('is-visible')
     }
 
     const label = enterButton.querySelector('span')
-    if (label) label.textContent = collectionKey === 'mondrian' ? "Enter Mondrian's journey" : "Enter Vincent's journey"
+    if (label) label.textContent = 'Enter the journey'
 
     if (changed) {
       for (const group of chunks.values()) {
