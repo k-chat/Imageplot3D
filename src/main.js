@@ -2108,11 +2108,38 @@ async function init() {
     })
   }
 
-  function updateProjectionControls(mode, projection = null) {
-    const active = mode !== 'journey'
-    const selection = currentAxisSelection()
-    const pcaLabels = (() => {
-      if (mode !== 'pca' || !projection?.loadings) return null
+  function pearson(a, b) {
+    const n = Math.min(a.length, b.length)
+    if (n < 2) return 0
+    let meanA = 0
+    let meanB = 0
+    for (let i = 0; i < n; i++) {
+      meanA += a[i]
+      meanB += b[i]
+    }
+    meanA /= n
+    meanB /= n
+    let num = 0
+    let denA = 0
+    let denB = 0
+    for (let i = 0; i < n; i++) {
+      const da = a[i] - meanA
+      const db = b[i] - meanB
+      num += da * db
+      denA += da * da
+      denB += db * db
+    }
+    const den = Math.sqrt(denA * denB)
+    return den === 0 ? 0 : num / den
+  }
+
+  function projectionAxisLabels(mode, projection = null) {
+    if (mode === 'scatter') {
+      const selection = currentAxisSelection()
+      return [axisLabelFor(selection.x), axisLabelFor(selection.y), '']
+    }
+
+    if (mode === 'pca' && projection?.loadings) {
       const features = currentFeatures()
       return projection.loadings.map((vector, componentIndex) => {
         if (!vector || vector.length === 0) return `PCA ${componentIndex + 1}`
@@ -2127,15 +2154,36 @@ async function init() {
         }
         return axisLabelFor(features[best] || `PCA ${componentIndex + 1}`)
       })
-    })()
-    const labels = {
-      scatter: [axisLabelFor(selection.x), axisLabelFor(selection.y)],
-      pca: pcaLabels || ['PCA 1', 'PCA 2', 'PCA 3'],
-      tsne: ['t-SNE 1', 't-SNE 2', 't-SNE 3'],
-      umap: ['UMAP 1', 'UMAP 2', 'UMAP 3'],
     }
-    const [xLabel, yLabel] = labels[mode] || ['X', 'Y']
-    const zLabel = (labels[mode] || ['X', 'Y', 'Z'])[2] || ''
+
+    const points = projection?.points
+    const features = currentFeatures()
+    if (!points || points.length < 3 || features.length === 0) {
+      const prefix = { tsne: 't-SNE', umap: 'UMAP', pca: 'PCA' }[mode] || mode
+      return [`${prefix} 1`, `${prefix} 2`, `${prefix} 3`]
+    }
+
+    const valuesByFeature = features.map(field => rows.map(row => Number(row[field])))
+    return [0, 1, 2].map(axis => {
+      const axisValues = points.map(point => point[axis] || 0)
+      let best = 0
+      let bestScore = -1
+      for (let f = 0; f < features.length; f++) {
+        const score = Math.abs(pearson(axisValues, valuesByFeature[f]))
+        if (Number.isFinite(score) && score > bestScore) {
+          bestScore = score
+          best = f
+        }
+      }
+      return axisLabelFor(features[best])
+    })
+  }
+
+  function updateProjectionControls(mode, projection = null) {
+    const active = mode !== 'journey'
+    const labels = projectionAxisLabels(mode, projection)
+    const [xLabel, yLabel] = labels
+    const zLabel = labels[2] || ''
     const showAxes = active && axesEnabled
     analysisAxesToggle?.setAttribute('aria-pressed', String(axesEnabled))
     analysisAxesToggle?.classList.toggle('is-active', axesEnabled)
