@@ -2074,10 +2074,16 @@ async function init() {
     analysisResetButton.hidden = !active
     analysisAxes.visible = showAxes
     analysisAxisLabels.hidden = !showAxes
+    const featureTitle = mode === 'scatter'
+      ? ''
+      : currentFeatures().map(field => axisLabelFor(field)).join(', ')
     analysisAxisX.textContent = xLabel
     analysisAxisY.textContent = yLabel
     analysisAxisZ.textContent = mode === 'scatter' ? '' : zLabel
     analysisAxisZ.hidden = mode === 'scatter'
+    analysisAxisX.title = featureTitle
+    analysisAxisY.title = featureTitle
+    analysisAxisZ.title = featureTitle
     const applyLabel = { pca: 'PCA', tsne: 't-SNE', umap: 'UMAP' }[mode]
     if (featureApplyBtn) {
       featureApplyBtn.textContent = applyLabel ? `Apply to ${applyLabel}` : 'Apply features'
@@ -2202,8 +2208,12 @@ async function init() {
     } else {
       const features = currentFeatures()
       const method = { pca: 'PCA', tsne: 't-SNE', umap: 'UMAP' }[mode] || mode
+      const featureNames = features.map(field => axisLabelFor(field))
+      const featureList = featureNames.length <= 6
+        ? featureNames.join(', ')
+        : `${featureNames.slice(0, 6).join(', ')} +${featureNames.length - 6} more`
       projectionNote.textContent =
-        `${method} across ${features.length} selected feature${features.length === 1 ? '' : 's'} · open Features to refine the set`
+        `${method} across ${features.length} selected feature${features.length === 1 ? '' : 's'}: ${featureList}`
     }
 
     const switchingBetweenProjections = previousMode !== 'journey'
