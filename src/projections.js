@@ -68,7 +68,7 @@ function computePCA(matrix) {
   const projected = normalized.map(row =>
     Array.from({ length: 3 }, (_, axis) => vectors[axis] ? dot(row, vectors[axis]) : 0)
   )
-  return normalizeEmbedding(projected)
+  return { points: normalizeEmbedding(projected), loadings: vectors }
 }
 
 function computeTSNE(matrix) {
@@ -289,10 +289,10 @@ export function projectRows(rows, fields, method) {
 
   if (method === 'scatter') {
     if (fields.length !== 2) throw new Error('A scatter plot needs exactly two axis features.')
-    return computeScatter(matrix)
+    return { points: computeScatter(matrix) }
   }
   if (method === 'pca') return computePCA(matrix)
-  if (method === 'tsne') return computeTSNE(matrix)
-  if (method === 'umap') return computeUMAP(matrix)
+  if (method === 'tsne') return { points: computeTSNE(matrix) }
+  if (method === 'umap') return { points: computeUMAP(matrix) }
   throw new Error(`Unknown projection method: ${method}`)
 }
