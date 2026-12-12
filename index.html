@@ -22,18 +22,24 @@
             <span class="axis-select-label">Y</span>
             <select id="axis-y" aria-label="Y axis feature"></select>
           </label>
+          <label class="axis-select">
+            <span class="axis-select-label">Z</span>
+            <select id="axis-z" aria-label="Z axis feature"></select>
+          </label>
         </div>
-        <div id="display-picker" class="display-picker" role="group" aria-label="Display mode">
-          <button type="button" class="display-btn active" data-display-mode="images" aria-pressed="true" title="Show artwork thumbnails">Images</button>
-          <button type="button" class="display-btn" data-display-mode="circles" aria-pressed="false" title="Show studio-lit, year-coloured spheres">Spheres</button>
+        <div class="analysis-toolbar-actions">
+          <div id="display-picker" class="display-picker" role="group" aria-label="Display mode">
+            <button type="button" class="display-btn active" data-display-mode="images" aria-pressed="true" title="Show artwork thumbnails">Images</button>
+            <button type="button" class="display-btn" data-display-mode="circles" aria-pressed="false" title="Show studio-lit, year-coloured spheres">Spheres</button>
+          </div>
+          <button id="feature-toggle" class="detail-analysis-toggle feature-toggle" type="button" aria-expanded="false" aria-controls="feature-panel">
+            <span>Features</span>
+            <span id="feature-count" class="feature-count">0</span>
+          </button>
+          <button id="analysis-show-axes" class="detail-analysis-toggle" type="button" aria-pressed="true">
+            <span>Show axes</span>
+          </button>
         </div>
-        <button id="feature-toggle" class="detail-analysis-toggle feature-toggle" type="button" aria-expanded="false" aria-controls="feature-panel">
-          <span>Features</span>
-          <span id="feature-count" class="feature-count">0</span>
-        </button>
-        <button id="analysis-show-axes" class="detail-analysis-toggle" type="button" aria-pressed="true">
-          <span>Show axes</span>
-        </button>
       </div>
       <div id="analysis-axis-labels" class="analysis-axis-labels" aria-hidden="true" hidden>
         <span id="analysis-axis-x" class="analysis-axis-x">t-SNE 1</span>
@@ -121,6 +127,7 @@
     </section>
 
     <div class="top-wash" aria-hidden="true"></div>
+    <div class="bottom-wash" aria-hidden="true"></div>
 
     <header class="hud hud-top">
       <div class="brand">

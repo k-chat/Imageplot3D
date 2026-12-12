@@ -180,9 +180,11 @@ function computeTSNE(matrix) {
 }
 
 function computeScatter(matrix) {
-  // Plot the two chosen columns directly. Each axis is scaled independently to
+  // Plot the chosen columns directly. Each axis is scaled independently to
   // fill the gallery grid, so features with different units stay comparable.
-  const columns = [0, 1].map(column => {
+  // A third column turns the plot into a shallow 3D cloud.
+  const dimensions = matrix[0].length
+  const columns = Array.from({ length: dimensions }, (_, column) => {
     const values = matrix.map(row => row[column])
     const min = Math.min(...values)
     const max = Math.max(...values)
@@ -190,7 +192,11 @@ function computeScatter(matrix) {
     return values.map(value => ((value - min) / span - 0.5) * 13)
   })
 
-  return columns[0].map((x, index) => [x, columns[1][index], 0])
+  return columns[0].map((x, index) => [
+    x,
+    columns[1][index],
+    dimensions > 2 ? columns[2][index] : 0,
+  ])
 }
 
 function computeUMAP(matrix) {
@@ -289,7 +295,9 @@ export function projectRows(rows, fields, method) {
   }))
 
   if (method === 'scatter') {
-    if (fields.length !== 2) throw new Error('A scatter plot needs exactly two axis features.')
+    if (fields.length < 2 || fields.length > 3) {
+      throw new Error('A scatter plot needs two or three axis features.')
+    }
     return { points: computeScatter(matrix) }
   }
   if (method === 'pca') return computePCA(matrix)

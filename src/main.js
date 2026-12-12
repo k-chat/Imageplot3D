@@ -147,7 +147,7 @@ const COLLECTIONS = {
       'pct_vertical',
       'aspect_ratio',
     ],
-    defaultAxis: { x: 'Brightness_Median', y: 'Saturation_Median' },
+    defaultAxis: { x: 'Brightness_Median', y: 'Saturation_Median', z: 'brightness_stdev' },
     periods: [
       { key: '1_Early', name: 'Early', years: '1881–1885', label: '1. Early' },
       { key: '2_Paris', name: 'Paris', years: '1886–1888', label: '2. Paris' },
@@ -176,7 +176,7 @@ const COLLECTIONS = {
       'pct_vertical',
       'aspect_ratio',
     ],
-    defaultAxis: { x: 'brightness_median', y: 'saturation_median' },
+    defaultAxis: { x: 'brightness_median', y: 'saturation_median', z: 'brightness_stdev' },
     periods: [
       { key: '1905-1908', name: 'Early', years: '1905–1908', label: '1. Early', from: 1905, to: 1908 },
       { key: '1909-1912', name: 'Paris', years: '1909–1912', label: '2. Paris', from: 1909, to: 1912 },
@@ -1279,6 +1279,7 @@ async function init() {
   const axisPicker = document.getElementById('axis-picker')
   const axisXSelect = document.getElementById('axis-x')
   const axisYSelect = document.getElementById('axis-y')
+  const axisZSelect = document.getElementById('axis-z')
 
   let collectionKey = 'vangogh'
   let collection = COLLECTIONS[collectionKey]
@@ -1329,7 +1330,10 @@ async function init() {
     const y = available.has(config.defaultAxis.y) && config.defaultAxis.y !== x
       ? config.defaultAxis.y
       : fields.find(field => field !== x) ?? x
-    axisSelection[key] = { x, y }
+    const z = available.has(config.defaultAxis.z) && config.defaultAxis.z !== x && config.defaultAxis.z !== y
+      ? config.defaultAxis.z
+      : fields.find(field => field !== x && field !== y) ?? x
+    axisSelection[key] = { x, y, z }
   }
 
   const displayPicker = document.getElementById('display-picker')
@@ -1346,6 +1350,24 @@ async function init() {
   const featureApplyBtn = document.getElementById('feature-apply')
   const featureDrawerQuery = window.matchMedia('(max-width: 700px), (pointer: coarse)')
   let featureHideTimer = 0
+
+  // The mobile toolbar wraps to two rows; let the bottom-right note and reset
+  // sit above its measured height instead of a hard-coded guess.
+  function syncAnalysisToolbarInset() {
+    if (!analysisToolbar || analysisToolbar.hidden) {
+      document.documentElement.style.removeProperty('--analysis-toolbar-height')
+      return
+    }
+    const height = Math.ceil(analysisToolbar.getBoundingClientRect().height)
+    if (height > 0) {
+      document.documentElement.style.setProperty('--analysis-toolbar-height', `${height}px`)
+    }
+  }
+
+  if (typeof ResizeObserver !== 'undefined' && analysisToolbar) {
+    new ResizeObserver(syncAnalysisToolbarInset).observe(analysisToolbar)
+  }
+  window.addEventListener('resize', syncAnalysisToolbarInset)
 
   function currentAxisSelection() {
     return axisSelection[collectionKey]
@@ -1372,6 +1394,15 @@ async function init() {
     if (!fields.some(option => option.field === selection.y) || selection.y === selection.x) {
       selection.y = fields.find(option => option.field !== selection.x)?.field ?? selection.x
     }
+    if (
+      !fields.some(option => option.field === selection.z) ||
+      selection.z === selection.x ||
+      selection.z === selection.y
+    ) {
+      selection.z = fields.find(option =>
+        option.field !== selection.x && option.field !== selection.y
+      )?.field ?? selection.x
+    }
 
     const groups = new Map()
     for (const option of fields) {
@@ -1391,7 +1422,7 @@ async function init() {
       return optgroup
     })
 
-    for (const [select, axis] of [[axisXSelect, 'x'], [axisYSelect, 'y']]) {
+    for (const [select, axis] of [[axisXSelect, 'x'], [axisYSelect, 'y'], [axisZSelect, 'z']]) {
       select.replaceChildren(...buildOptions())
       select.value = selection[axis]
     }
@@ -1399,12 +1430,14 @@ async function init() {
 
   function applyScatterAxis(axis, value) {
     const selection = currentAxisSelection()
-    const otherAxis = axis === 'x' ? 'y' : 'x'
-    // Keep the two axes distinct: choosing the opposite feature swaps them.
-    if (value === selection[otherAxis]) selection[otherAxis] = selection[axis]
+    // Keep the three axes distinct: choosing a feature already used on another
+    // axis swaps the two so no dimension is duplicated.
+    const owner = ['x', 'y', 'z'].find(other => other !== axis && selection[other] === value)
+    if (owner) selection[owner] = selection[axis]
     selection[axis] = value
     axisXSelect.value = selection.x
     axisYSelect.value = selection.y
+    axisZSelect.value = selection.z
     if (settling) {
       pendingBuild = 'scatter'
       return
@@ -1947,22 +1980,21 @@ async function init() {
 
   function updateHud(periodIndex, count) {
     const period = collection.periods[periodIndex]
+    const periodMeta = document.getElementById('period-meta')
     document.getElementById('period-name').textContent = period.label
-    document.getElementById('period-meta').textContent = `${period.years} · ${count} works`
+    periodMeta.textContent = `${period.years} · ${count} works`
+    periodMeta.hidden = false
   }
 
   function updateProjectionHud(mode) {
     const labels = { scatter: 'Scatter', pca: 'PCA', tsne: 't-SNE', umap: 'UMAP' }
     document.getElementById('period-name').textContent = labels[mode]
-    if (mode === 'scatter') {
-      const selection = currentAxisSelection()
-      document.getElementById('period-meta').textContent =
-        `${rows.length} works · ${axisLabelFor(selection.x)} vs ${axisLabelFor(selection.y)}`
-      return
-    }
-    const features = currentFeatures()
-    document.getElementById('period-meta').textContent =
-      `${rows.length} works · ${features.length} selected feature${features.length === 1 ? '' : 's'}`
+    // Projection modes keep only the method name in the header. The work count
+    // and axis/feature labels caused the subtitle to run into the artist pills
+    // on narrow screens, so they now live in the projection note instead.
+    const periodMeta = document.getElementById('period-meta')
+    periodMeta.textContent = ''
+    periodMeta.hidden = true
   }
 
   function renderPeriodButtons() {
@@ -2108,9 +2140,9 @@ async function init() {
   function getProjection(mode) {
     if (mode === 'scatter') {
       const selection = currentAxisSelection()
-      const key = `${collectionKey}:scatter:${selection.x}:${selection.y}`
+      const key = `${collectionKey}:scatter:${selection.x}:${selection.y}:${selection.z}`
       if (!projectionCache.has(key)) {
-        projectionCache.set(key, projectRows(rows, [selection.x, selection.y], mode))
+        projectionCache.set(key, projectRows(rows, [selection.x, selection.y, selection.z], mode))
       }
       return projectionCache.get(key)
     }
@@ -2278,7 +2310,7 @@ async function init() {
   function projectionAxisLabels(mode, projection = null) {
     if (mode === 'scatter') {
       const selection = currentAxisSelection()
-      return [axisLabelFor(selection.x), axisLabelFor(selection.y), '']
+      return [axisLabelFor(selection.x), axisLabelFor(selection.y), axisLabelFor(selection.z)]
     }
 
     if (mode === 'pca' && projection?.loadings) {
@@ -2343,8 +2375,8 @@ async function init() {
       : currentFeatures().map(field => axisLabelFor(field)).join(', ')
     analysisAxisX.textContent = xLabel
     analysisAxisY.textContent = yLabel
-    analysisAxisZ.textContent = mode === 'scatter' ? '' : zLabel
-    analysisAxisZ.hidden = mode === 'scatter'
+    analysisAxisZ.textContent = zLabel
+    analysisAxisZ.hidden = !zLabel
     analysisAxisX.title = featureTitle
     analysisAxisY.title = featureTitle
     analysisAxisZ.title = featureTitle
@@ -2353,6 +2385,7 @@ async function init() {
       featureApplyBtn.textContent = applyLabel ? `Apply to ${applyLabel}` : 'Apply features'
     }
     updateFeatureSummary()
+    requestAnimationFrame(syncAnalysisToolbarInset)
   }
 
   function resetAnalysisView() {
@@ -2437,6 +2470,7 @@ async function init() {
     hideArtworkLabel(true)
     hoveredPlane = null
     viewMode = mode
+    document.body.classList.toggle('analysis-active', mode !== 'journey')
     if (camera.zoom !== 1) {
       camera.zoom = 1
       camera.updateProjectionMatrix()
@@ -2470,7 +2504,7 @@ async function init() {
     if (mode === 'scatter') {
       const selection = currentAxisSelection()
       projectionNote.textContent =
-        `${axisLabelFor(selection.x)} (X) vs ${axisLabelFor(selection.y)} (Y) · each axis min–max normalised`
+        `${axisLabelFor(selection.x)} (X) · ${axisLabelFor(selection.y)} (Y) · ${axisLabelFor(selection.z)} (Z) · each axis min–max normalised`
     } else {
       const features = currentFeatures()
       const method = { pca: 'PCA', tsne: 't-SNE', umap: 'UMAP' }[mode] || mode
@@ -2858,6 +2892,7 @@ duration: 1.8,
   })
   axisXSelect.addEventListener('change', () => applyScatterAxis('x', axisXSelect.value))
   axisYSelect.addEventListener('change', () => applyScatterAxis('y', axisYSelect.value))
+  axisZSelect.addEventListener('change', () => applyScatterAxis('z', axisZSelect.value))
 
   displayPicker?.addEventListener('click', event => {
     const button = event.target.closest('.display-btn')
