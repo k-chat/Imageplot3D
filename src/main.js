@@ -2105,63 +2105,6 @@ async function init() {
     updateHud(periodIndex, total)
   }
 
-  function computeKnnInsights(mode, projection) {
-    const points = projection?.points
-    if (!points || points.length < 8) return ''
-    const k = Math.min(5, points.length - 1)
-    const neighbors = points.map((point, index) => {
-      const distances = []
-      for (let j = 0; j < points.length; j++) {
-        if (j === index) continue
-        const other = points[j]
-        const dx = point[0] - other[0]
-        const dy = point[1] - other[1]
-        const dz = (point[2] || 0) - (other[2] || 0)
-        distances.push({ j, d: dx * dx + dy * dy + dz * dz })
-      }
-      distances.sort((a, b) => a.d - b.d)
-      return distances.slice(0, k).map(entry => entry.j)
-    })
-
-    const brightnessField = collection.numericFields.find(option =>
-      /brightness.*median|brightness_median|Brightness_Median/i.test(option.field)
-    )?.field
-    if (!brightnessField) return ''
-
-    const ranked = rows
-      .map((row, index) => ({ index, value: Number(row[brightnessField]) }))
-      .filter(item => Number.isFinite(item.value))
-      .sort((a, b) => a.value - b.value)
-
-    const sample = ranked.slice(0, Math.min(12, ranked.length))
-    if (sample.length < 4) return ''
-
-    const yearCounts = new Map()
-    for (const item of sample) {
-      for (const neighborIndex of neighbors[item.index] || []) {
-        const year = getYear(rows[neighborIndex], collectionKey)
-        if (!Number.isFinite(year)) continue
-        const key = String(Math.round(year))
-        yearCounts.set(key, (yearCounts.get(key) || 0) + 1)
-      }
-    }
-
-    let bestYear = null
-    let bestCount = 0
-    for (const [year, count] of yearCounts.entries()) {
-      if (count > bestCount) {
-        bestCount = count
-        bestYear = year
-      }
-    }
-
-    if (bestYear && bestCount >= Math.ceil(sample.length * 1.2)) {
-      return `KNN insight: darkest works cluster near works from ${bestYear}`
-    }
-
-    return ''
-  }
-
   function getProjection(mode) {
     if (mode === 'scatter') {
       const selection = currentAxisSelection()
@@ -2538,8 +2481,6 @@ async function init() {
       projectionNote.textContent =
         `${method} across ${features.length} selected feature${features.length === 1 ? '' : 's'}: ${featureList}`
     }
-    const knnInsight = computeKnnInsights(mode, projection)
-    if (knnInsight) projectionNote.textContent += ` · ${knnInsight}`
 
     const switchingBetweenProjections = previousMode !== 'journey'
     if (!switchingBetweenProjections) {

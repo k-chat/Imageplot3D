@@ -33,7 +33,7 @@ body {
   height: 100dvh;
 }
 
-/* White fade covering the HUD, ending just below #projection-note */
+/* White fade covering the HUD, ending just below the mode switcher. */
 .top-wash {
   position: fixed;
   top: 0;
@@ -590,17 +590,14 @@ body.intro-active canvas:active {
 }
 
 .projection-note {
-  position: fixed;
-  z-index: 2;
-  top: 8.4rem;
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: calc(100vw - 2rem);
+  max-width: min(28rem, calc(100vw - 3rem));
+  margin: 0;
   color: var(--muted);
   font-size: 0.65rem;
+  line-height: 1.5;
   letter-spacing: 0.04em;
-  text-align: center;
-  white-space: nowrap;
+  text-align: right;
+  white-space: normal;
 }
 
 .app-error {
@@ -647,8 +644,9 @@ body.intro-active canvas:active {
   bottom: 1.5rem;
   right: 1.5rem;
   display: flex;
-  align-items: center;
-  gap: 0.6rem;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.55rem;
 }
 
 /* Scroll toggle */
@@ -834,8 +832,9 @@ body.intro-active canvas:active {
   }
 
   .projection-note {
-    top: calc(env(safe-area-inset-top) + 9.75rem);
-    white-space: normal;
+    max-width: min(21rem, calc(100vw - 1.5rem));
+    font-size: 0.62rem;
+    line-height: 1.45;
   }
 
   .top-wash {
