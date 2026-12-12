@@ -1,5 +1,6 @@
 import './style.css'
 import * as THREE from 'three'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { gsap } from 'gsap'
 import { Observer } from 'gsap/Observer'
 import { projectRows } from './projections.js'
@@ -21,6 +22,24 @@ document.getElementById('canvas-container').appendChild(renderer.domElement)
 const scene = new THREE.Scene()
 scene.background = new THREE.Color(0xf6f3ee)
 scene.fog = new THREE.Fog(0xf6f3ee, 10, 42)
+
+// A soft studio environment gives the analysis spheres believable, high-end
+// reflections and specular highlights. MeshBasicMaterial artwork is unaffected.
+const pmremGenerator = new THREE.PMREMGenerator(renderer)
+const studioEnvironment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04)
+scene.environment = studioEnvironment.texture
+scene.environmentIntensity = 0.9
+pmremGenerator.dispose()
+
+const keyLight = new THREE.DirectionalLight(0xfff4e4, 2.4)
+keyLight.position.set(8, 10, 12)
+scene.add(keyLight)
+const fillLight = new THREE.DirectionalLight(0xe3ecff, 0.9)
+fillLight.position.set(-10, -5, 8)
+scene.add(fillLight)
+const rimLight = new THREE.DirectionalLight(0xffffff, 1.6)
+rimLight.position.set(-2, 6, -12)
+scene.add(rimLight)
 
 const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 200)
 const textureFrustum = new THREE.Frustum()
@@ -466,7 +485,7 @@ function saturationColor(row) {
 }
 
 // Chronology palette used by the reference ImagePlot: blue → teal → orange →
-// yellow → red. Circles are coloured with this and scaled by their place in the
+// yellow → red. Spheres are coloured with this and scaled by their place in the
 // collection's timeline.
 function yearToColor(t) {
   const value = THREE.MathUtils.clamp(t, 0, 1)
@@ -497,23 +516,56 @@ function yearToColor(t) {
   return new THREE.Color().setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace)
 }
 
-function makeCircleTexture() {
-  const size = 128
-  const canvas = document.createElement('canvas')
-  canvas.width = size
-  canvas.height = size
-  const context = canvas.getContext('2d')
-  const center = size / 2
-  const gradient = context.createRadialGradient(center, center, 0, center, center, center)
-  gradient.addColorStop(0, 'rgba(255,255,255,1)')
-  gradient.addColorStop(0.68, 'rgba(255,255,255,1)')
-  gradient.addColorStop(0.86, 'rgba(255,255,255,0.72)')
-  gradient.addColorStop(1, 'rgba(255,255,255,0)')
-  context.fillStyle = gradient
-  context.fillRect(0, 0, size, size)
-  const texture = new THREE.CanvasTexture(canvas)
-  texture.colorSpace = THREE.SRGBColorSpace
-  return texture
+// Shared sphere geometry keeps hundreds of analysis markers cheap. Each marker
+// is a crisp, studio-lit sphere with a faint rim of atmospheric haze — no
+// blurred disc sprite.
+const sphereGeometry = new THREE.SphereGeometry(
+  1,
+  IS_MOBILE ? 16 : 28,
+  IS_MOBILE ? 12 : 18
+)
+
+function makeHazeMaterial(color) {
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: color.clone().lerp(new THREE.Color(0xffffff), 0.55) },
+      uOpacity: { value: 1 },
+    },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.BackSide,
+    vertexShader: `
+      varying vec3 vNormal;
+      varying vec3 vView;
+      void main() {
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        vNormal = normalize(normalMatrix * normal);
+        vView = normalize(-mvPosition.xyz);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying vec3 vNormal;
+      varying vec3 vView;
+      void main() {
+        float rim = 1.0 - abs(dot(normalize(vNormal), normalize(vView)));
+        float alpha = pow(rim, 2.4) * uOpacity * 0.32;
+        if (alpha < 0.002) discard;
+        gl_FragColor = vec4(uColor, alpha);
+        #include <colorspace_fragment>
+      }
+    `,
+  })
+  // Let the shared fade helpers tween this like any other material.
+  Object.defineProperty(material, 'opacity', {
+    configurable: true,
+    get: () => material.uniforms.uOpacity.value,
+    set: value => { material.uniforms.uOpacity.value = value },
+  })
+  return material
 }
 
 function getTimeValue(row, collectionKey) {
@@ -1263,7 +1315,6 @@ async function init() {
       max: values.length ? Math.max(...values) : 1,
     }
   }
-  const circleTexture = makeCircleTexture()
 
   const featureSelection = {}
   const axisSelection = {}
@@ -1284,12 +1335,17 @@ async function init() {
   const displayPicker = document.getElementById('display-picker')
   const featureToggleBtn = document.getElementById('feature-toggle')
   const featurePanel = document.getElementById('feature-panel')
+  const featureBackdrop = document.getElementById('feature-backdrop')
+  const featureGrabber = featurePanel?.querySelector('.feature-panel-grabber')
+  const featureHead = featurePanel?.querySelector('.feature-panel-head')
   const featureList = document.getElementById('feature-list')
   const featureChips = document.getElementById('feature-chips')
   const featureCount = document.getElementById('feature-count')
   const featureSelectedCount = document.getElementById('feature-selected-count')
   const featureHint = document.getElementById('feature-hint')
   const featureApplyBtn = document.getElementById('feature-apply')
+  const featureDrawerQuery = window.matchMedia('(max-width: 700px), (pointer: coarse)')
+  let featureHideTimer = 0
 
   function currentAxisSelection() {
     return axisSelection[collectionKey]
@@ -1437,24 +1493,131 @@ async function init() {
 
   function setFeaturePanelOpen(open) {
     featurePanelOpen = open
-    if (featurePanel) featurePanel.hidden = !open
+    window.clearTimeout(featureHideTimer)
+
+    if (open) {
+      if (featurePanel) featurePanel.hidden = false
+      if (featureBackdrop) featureBackdrop.hidden = false
+      // Force the closed state to settle so the drawer slides in next frame.
+      void featurePanel?.offsetWidth
+      featurePanel?.classList.add('is-open')
+      featureBackdrop?.classList.add('is-open')
+    } else {
+      featurePanel?.classList.remove('is-open')
+      featureBackdrop?.classList.remove('is-open')
+      const hide = () => {
+        if (featurePanelOpen) return
+        if (featurePanel) featurePanel.hidden = true
+        if (featureBackdrop) featureBackdrop.hidden = true
+      }
+      if (featureDrawerQuery.matches) {
+        featureHideTimer = window.setTimeout(hide, 360)
+      } else {
+        hide()
+      }
+    }
+
     if (featureToggleBtn) {
       featureToggleBtn.setAttribute('aria-expanded', String(open))
       featureToggleBtn.classList.toggle('is-active', open)
     }
   }
 
-  function applyDisplayVisibility(plane) {
-    const showImages = displayMode === 'images'
+  // Drag the mobile bottom sheet by its grabber. The sheet follows the finger,
+  // the scrim fades with it, and a short flick or a long pull dismisses it —
+  // otherwise it springs back into place.
+  let featureDrag = null
+
+  function featurePanelDragOffset(event) {
+    const raw = event.clientY - featureDrag.startY
+    // Let the sheet lift slightly when pulled upward, but resist beyond that.
+    return raw > 0 ? raw : Math.max(raw * 0.12, -18)
+  }
+
+  function startFeatureDrag(event) {
+    if (!featureDrawerQuery.matches || !featurePanelOpen || !featurePanel) return
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    featureDrag = {
+      pointerId: event.pointerId,
+      startY: event.clientY,
+      lastY: event.clientY,
+      lastTime: performance.now(),
+      velocity: 0,
+      offset: 0,
+      height: featurePanel.offsetHeight || 1,
+    }
+    featurePanel.classList.add('is-dragging')
+    featureBackdrop?.classList.add('is-dragging')
+    try {
+      featureGrabber?.setPointerCapture(event.pointerId)
+    } catch {
+      // Pointer capture is a nicety; the window listeners still cover us.
+    }
+    event.preventDefault()
+  }
+
+  function moveFeatureDrag(event) {
+    if (!featureDrag || event.pointerId !== featureDrag.pointerId) return
+    const now = performance.now()
+    const elapsed = Math.max(now - featureDrag.lastTime, 1)
+    const delta = event.clientY - featureDrag.lastY
+    featureDrag.velocity = delta / elapsed
+    featureDrag.lastY = event.clientY
+    featureDrag.lastTime = now
+    featureDrag.offset = featurePanelDragOffset(event)
+    featurePanel.style.transform = `translateY(${featureDrag.offset}px)`
+    if (featureBackdrop) {
+      const fade = Math.max(0, 1 - Math.max(featureDrag.offset, 0) / featureDrag.height)
+      featureBackdrop.style.opacity = String(fade)
+    }
+    event.preventDefault()
+  }
+
+  function endFeatureDrag(event) {
+    if (!featureDrag || event.pointerId !== featureDrag.pointerId) return
+    const { offset, height, velocity } = featureDrag
+    featureDrag = null
+    featurePanel.classList.remove('is-dragging')
+    featureBackdrop?.classList.remove('is-dragging')
+    if (featureBackdrop) featureBackdrop.style.opacity = ''
+    try {
+      featureGrabber?.releasePointerCapture(event.pointerId)
+    } catch {
+      // Already released.
+    }
+    // A deliberate pull or a quick downward flick sends the drawer away.
+    const shouldClose = offset > Math.min(140, height * 0.24) || velocity > 0.55
+    featurePanel.style.transform = ''
+    if (shouldClose) setFeaturePanelOpen(false)
+  }
+
+  featureGrabber?.addEventListener('pointerdown', startFeatureDrag)
+  featureHead?.addEventListener('pointerdown', event => {
+    if (event.target.closest('button, input, select, a')) return
+    startFeatureDrag(event)
+  })
+  window.addEventListener('pointermove', moveFeatureDrag)
+  window.addEventListener('pointerup', endFeatureDrag)
+  window.addEventListener('pointercancel', endFeatureDrag)
+
+  function applyDisplayVisibility(plane, focused = false) {
+    // In Spheres mode the artwork is revealed on the focused (clicked /
+    // enlarged) marker only; every other marker stays a lit sphere.
+    const showImages = displayMode === 'images' || (displayMode === 'circles' && focused)
     if (plane.userData.image) plane.userData.image.visible = showImages
     if (plane.userData.border) plane.userData.border.visible = showImages
-    if (plane.userData.circle) plane.userData.circle.visible = !showImages
+    if (plane.userData.sphere) plane.userData.sphere.visible = !showImages
+    if (plane.userData.haze) plane.userData.haze.visible = !showImages
+  }
+
+  function isPlaneFocused(plane) {
+    return analysisFocusIndex >= 0 && plane.userData.index === analysisFocusIndex
   }
 
   function setDisplayMode(mode) {
     if (mode !== 'images' && mode !== 'circles') return
     displayMode = mode
-    for (const plane of planes) applyDisplayVisibility(plane)
+    for (const plane of planes) applyDisplayVisibility(plane, isPlaneFocused(plane))
     displayPicker?.querySelectorAll('.display-btn').forEach(button => {
       const active = button.dataset.displayMode === mode
       button.classList.toggle('active', active)
@@ -1626,15 +1789,19 @@ async function init() {
   }
 
   function planeMaterials(plane) {
-    return [plane.userData.image?.material, plane.userData.border?.material, plane.userData.circle?.material]
-      .filter(Boolean)
+    return [
+      plane.userData.image?.material,
+      plane.userData.border?.material,
+      plane.userData.sphere?.material,
+      plane.userData.haze?.material,
+    ].filter(Boolean)
   }
 
   function disposeObject(object) {
     object.userData.disposed = true
     object.traverse(child => {
       if (!child.material) return
-      if (child.isMesh) child.geometry?.dispose()
+      if (child.isMesh && !child.userData.sharedGeometry) child.geometry?.dispose()
       if (Array.isArray(child.material)) child.material.forEach(m => m.dispose())
       else child.material.dispose()
     })
@@ -1653,14 +1820,20 @@ async function init() {
   }
 
   function setPlaneFocusStyle(plane, focused) {
-    for (const material of planeMaterials(plane)) {
+    const focusTargets = [
+      plane.userData.material,
+      plane.userData.border?.material,
+      plane.userData.sphere?.material,
+    ].filter(Boolean)
+    for (const material of focusTargets) {
       material.depthTest = !focused
       material.depthWrite = !focused
     }
     plane.renderOrder = focused ? 10 : 0
     if (plane.userData.image) plane.userData.image.renderOrder = focused ? 11 : 1
     if (plane.userData.border) plane.userData.border.renderOrder = focused ? 10 : 0
-    if (plane.userData.circle) plane.userData.circle.renderOrder = focused ? 11 : 2
+    if (plane.userData.sphere) plane.userData.sphere.renderOrder = focused ? 11 : 2
+    applyDisplayVisibility(plane, focused)
   }
 
   function makePlane(item, size) {
@@ -1691,32 +1864,56 @@ async function init() {
     image.position.z = 0.001
     image.renderOrder = 1
 
-    // Circles mode mirrors the reference plot: each work becomes a soft disc
-    // coloured and sized by its place in the collection's timeline.
+    // Spheres mode mirrors the reference plot but renders each work as a
+    // studio-lit sphere, sized by its place in the collection's timeline.
     const timeline = yearTFor(item)
-    const circleScale = size * (0.5 + timeline * 0.7)
-    const circleMaterial = new THREE.SpriteMaterial({
-      map: circleTexture,
-      color: yearToColor(timeline),
-      transparent: true,
-      depthWrite: false,
-      opacity: 1,
-    })
-    const circle = new THREE.Sprite(circleMaterial)
-    circle.scale.set(circleScale, circleScale, 1)
-    circle.position.z = 0.002
-    circle.renderOrder = 2
+    const sphereScale = size * (0.5 + timeline * 0.7)
+    const radius = sphereScale * 0.5
+    const timelineColor = yearToColor(timeline)
+    const sphereMaterial = IS_MOBILE
+      ? new THREE.MeshStandardMaterial({
+          color: timelineColor,
+          roughness: 0.3,
+          metalness: 0.08,
+          envMapIntensity: 1,
+          transparent: false,
+          opacity: 1,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: timelineColor,
+          roughness: 0.22,
+          metalness: 0.08,
+          clearcoat: 0.9,
+          clearcoatRoughness: 0.14,
+          envMapIntensity: 1.15,
+          transparent: false,
+          opacity: 1,
+        })
+    const sphere = new THREE.Mesh(sphereGeometry, sphereMaterial)
+    sphere.scale.setScalar(radius)
+    sphere.renderOrder = 2
+    sphere.userData.sharedGeometry = true
+
+    // A faint rim of haze replaces the old soft-edged sprite blur.
+    const hazeMaterial = makeHazeMaterial(timelineColor)
+    const haze = new THREE.Mesh(sphereGeometry, hazeMaterial)
+    haze.scale.setScalar(radius * 1.22)
+    haze.renderOrder = 3
+    haze.userData.sharedGeometry = true
 
     const group = new THREE.Group()
     group.add(border)
     group.add(image)
-    group.add(circle)
+    group.add(sphere)
+    group.add(haze)
     group.userData.item = item
     group.userData.image = image
     group.userData.border = border
     group.userData.material = material
-    group.userData.circle = circle
-    group.userData.circleMaterial = circleMaterial
+    group.userData.sphere = sphere
+    group.userData.sphereMaterial = sphereMaterial
+    group.userData.haze = haze
+    group.userData.hazeMaterial = hazeMaterial
     group.userData.baseSize = size
     group.userData.url = url
     group.userData.tint = tint
@@ -1730,7 +1927,8 @@ async function init() {
 
     image.userData.plane = group
     border.userData.plane = group
-    circle.userData.plane = group
+    sphere.userData.plane = group
+    haze.userData.plane = group
     applyDisplayVisibility(group)
 
     // The texture is requested lazily in animate() once the plane is near the
@@ -2097,7 +2295,8 @@ async function init() {
     const total = planes.length
     analysisFocusIndex = ((index % total) + total) % total
     const targetPlane = planes[analysisFocusIndex]
-    if (displayMode === 'images') requestPlaneTexture(targetPlane)
+    // Ensure the focused sphere can reveal its artwork in Spheres mode.
+    requestPlaneTexture(targetPlane)
     showArtworkLabel(targetPlane, { pinned: true })
     gsap.to(analysisTarget, {
       x: targetPlane.position.x,
@@ -2314,7 +2513,7 @@ async function init() {
 
     if (mode === 'journey') {
       // The display toggle lives in the analysis toolbar, so Journey always
-      // returns to thumbnails rather than trapping the view in Circles mode.
+      // returns to thumbnails rather than trapping the view in Spheres mode.
       if (displayMode !== 'images') setDisplayMode('images')
       hideAnalysisParticles()
       if (analysisCamTween) analysisCamTween.kill()
@@ -2430,8 +2629,11 @@ duration: 1.8,
 
     const targets = planes
       .filter(plane => !plane.userData.disposed)
-      .map(plane => displayMode === 'circles' ? plane.userData.circle : plane.userData.image)
-      .filter(Boolean)
+      .map(plane => {
+        if (displayMode === 'images') return plane.userData.image
+        return isPlaneFocused(plane) ? plane.userData.image : plane.userData.sphere
+      })
+      .filter(object => object?.visible)
     const hit = raycaster.intersectObjects(targets, false)[0]
     const plane = hit?.object?.userData?.plane
     return plane?.userData?.item ? plane : null
@@ -2723,6 +2925,7 @@ duration: 1.8,
   })
 
   featureToggleBtn?.addEventListener('click', () => setFeaturePanelOpen(!featurePanelOpen))
+  featureBackdrop?.addEventListener('click', () => setFeaturePanelOpen(false))
   document.getElementById('feature-close')?.addEventListener('click', () => setFeaturePanelOpen(false))
   document.getElementById('feature-all')?.addEventListener('click', () => {
     featureSelection[collectionKey] = collection.numericFields.map(option => option.field)
@@ -2849,9 +3052,13 @@ duration: 1.8,
       camera.updateMatrixWorld()
       textureProjectionView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
       textureFrustum.setFromProjectionMatrix(textureProjectionView)
-      // Circles do not need thumbnails, so hold the network while they are visible.
+      // Spheres do not need thumbnails until one is focused, so hold the
+      // network during browsing and only keep the revealed artwork alive.
       if (displayMode === 'images') {
         for (const plane of planes) maintainPlaneTexture(plane)
+      } else if (analysisFocusIndex >= 0) {
+        const focused = planes[analysisFocusIndex]
+        if (focused) maintainPlaneTexture(focused)
       }
     }
 

@@ -548,6 +548,7 @@ body.intro-active canvas:active {
   padding: 0.28rem 0.65rem;
   font-size: 0.65rem;
   letter-spacing: 0.04em;
+  white-space: nowrap;
 }
 
 .collection-btn:hover,
@@ -753,49 +754,92 @@ body.intro-active canvas:active {
 
 @media (max-width: 700px) {
   .hud-top {
-    flex-direction: column;
-    gap: 0.75rem;
-    padding: 1rem 1rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    padding: 0.85rem 1rem;
   }
 
-  .brand {
+  /* Let the brand and period children sit directly in the header grid so the
+     two groups never collide on narrow screens. */
+  .brand,
+  .period-info {
+    display: contents;
+  }
+
+  .brand-mark {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: center;
+    font-size: 0.82rem;
+    letter-spacing: 0.12em;
+  }
+
+  .collection-switcher {
+    grid-column: 1;
+    grid-row: 2;
+    justify-self: start;
+    min-width: 0;
     gap: 0.35rem;
   }
 
-  .period-info {
-    position: absolute;
-    top: 1rem;
-    right: 1rem;
-  }
-
-  .period-info {
-    text-align: left;
+  /* Keep the two artist pills on one line and compact enough that they never
+     collide with the period details in the second header row. */
+  .hud-top .collection-btn {
+    min-height: 2.15rem;
+    padding: 0.38rem 0.68rem;
+    font-size: 0.68rem;
+    letter-spacing: 0.03em;
   }
 
   .period-name {
-    font-size: 1.1rem;
+    grid-column: 2;
+    grid-row: 1;
+    align-self: center;
+    justify-self: end;
+    font-size: 1.02rem;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+
+  .period-meta {
+    grid-column: 2;
+    grid-row: 2;
+    align-self: center;
+    justify-self: end;
+    font-size: 0.55rem;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+
+  .brand-sub {
+    display: none;
   }
 
   .mode-switcher {
-    top: 7.6rem;
+    top: calc(env(safe-area-inset-top) + 6.6rem);
+    width: min(32rem, calc(100vw - 0.75rem));
+    max-width: calc(100vw - 0.75rem);
+    justify-content: space-between;
   }
 
-  .mode-btn {
-    padding: 0.38rem 0.6rem;
-    font-size: 0.65rem;
+  .mode-switcher .mode-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0.38rem 0.45rem;
+    font-size: 0.68rem;
+    text-align: center;
+    white-space: nowrap;
   }
 
   .projection-note {
-    top: 10rem;
+    top: calc(env(safe-area-inset-top) + 9.75rem);
     white-space: normal;
   }
 
   .top-wash {
-    height: calc(10rem + 4rem);
-  }
-
-  .brand-sub {
-    font-size: 0.65rem;
+    height: calc(env(safe-area-inset-top) + 13.75rem);
   }
 
   .btns-container {
@@ -1277,9 +1321,16 @@ body.intro-active canvas:active {
   }
 
   .mode-switcher {
-    max-width: calc(100vw - 1.5rem);
+    width: min(32rem, calc(100vw - 0.75rem));
+    max-width: calc(100vw - 0.75rem);
+    justify-content: space-between;
     overflow-x: auto;
     scrollbar-width: none;
+  }
+
+  .mode-switcher .mode-btn {
+    flex: 1 1 0;
+    text-align: center;
   }
 
   .mode-switcher::-webkit-scrollbar {
@@ -1353,7 +1404,7 @@ body.intro-active canvas:active {
   outline-offset: 2px;
 }
 
-/* ── Images / Circles display toggle ────────────────────────────────────── */
+/* ── Images / Spheres display toggle ────────────────────────────────────── */
 .display-picker {
   display: flex;
   align-items: center;
@@ -1425,6 +1476,12 @@ body.intro-active canvas:active {
   -webkit-backdrop-filter: blur(14px);
   color: var(--ink);
   pointer-events: auto;
+}
+
+/* The drawer handle and scrim only appear in the mobile bottom-sheet layout. */
+.feature-panel-grabber,
+.feature-panel-backdrop {
+  display: none;
 }
 
 .feature-panel-head {
@@ -1838,12 +1895,151 @@ body.intro-active canvas:active {
     flex: 0 0 auto;
   }
 
+  /* Feature panel becomes a proper bottom drawer: full-width sheet, grabber,
+     scrim, and a slide-up transition. */
+  .feature-panel-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 59;
+    background: rgba(28, 27, 25, 0.34);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.3s ease;
+  }
+
+  .feature-panel-backdrop.is-open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .feature-panel-backdrop.is-dragging {
+    transition: none;
+  }
+
   .feature-panel {
-    left: 0.75rem;
-    right: 0.75rem;
-    bottom: calc(5.25rem + env(safe-area-inset-bottom));
-    width: auto;
-    max-height: 58vh;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 60;
+    width: 100%;
+    max-width: 34rem;
+    margin-inline: auto;
+    max-height: min(82dvh, 46rem);
+    padding: 0 1rem calc(0.9rem + env(safe-area-inset-bottom));
+    border-radius: 22px 22px 0 0;
+    border-bottom: 0;
+    background: rgba(246, 243, 238, 0.985);
+    box-shadow: 0 -20px 60px rgba(20, 19, 18, 0.24);
+    transform: translateY(105%);
+    transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: transform;
+    overscroll-behavior: contain;
+  }
+
+  .feature-panel.is-open {
+    transform: translateY(0);
+  }
+
+  /* While a finger is dragging the sheet, follow it without easing so the
+     drawer tracks the gesture one-to-one. */
+  .feature-panel.is-dragging,
+  .feature-panel.is-dragging .feature-panel-grabber {
+    transition: none;
+    cursor: grabbing;
+  }
+
+  .feature-panel-grabber {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 1.9rem;
+    padding: 0.55rem 0 0.3rem;
+    touch-action: none;
+    cursor: grab;
+  }
+
+  .feature-panel-grabber span {
+    width: 2.6rem;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(42, 42, 40, 0.24);
+  }
+
+  .feature-panel-head {
+    align-items: center;
+    padding-top: 0.1rem;
+    touch-action: none;
+  }
+
+  .feature-panel-title {
+    font-size: 0.68rem;
+  }
+
+  .feature-panel-sub {
+    font-size: 0.6rem;
+  }
+
+  .feature-panel-actions {
+    gap: 0.25rem;
+  }
+
+  .feature-text-btn {
+    min-height: 2rem;
+    padding: 0.2rem 0.55rem;
+    font-size: 0.64rem;
+  }
+
+  .feature-close {
+    width: 2rem;
+    height: 2rem;
+  }
+
+  .feature-chips {
+    flex-wrap: nowrap;
+    margin: 0.65rem 0 0.5rem;
+    padding-bottom: 0.15rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .feature-chips::-webkit-scrollbar {
+    display: none;
+  }
+
+  .feature-chip {
+    flex: 0 0 auto;
+    padding: 0.32rem 0.7rem;
+    font-size: 0.64rem;
+  }
+
+  .feature-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 0.25rem 0.4rem 0.35rem 0.1rem;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .feature-item {
+    min-height: 2.1rem;
+    padding: 0.35rem 0.4rem;
+    font-size: 0.72rem;
+  }
+
+  .feature-panel-foot {
+    padding-top: 0.75rem;
+  }
+
+  .feature-hint {
+    font-size: 0.64rem;
+  }
+
+  .feature-apply {
+    min-height: 2.75rem;
+    font-size: 0.72rem;
   }
 
   /* Keep the wider scatter controls clear of the reset button and let them

@@ -25,7 +25,7 @@
         </div>
         <div id="display-picker" class="display-picker" role="group" aria-label="Display mode">
           <button type="button" class="display-btn active" data-display-mode="images" aria-pressed="true" title="Show artwork thumbnails">Images</button>
-          <button type="button" class="display-btn" data-display-mode="circles" aria-pressed="false" title="Show year-coloured circles">Circles</button>
+          <button type="button" class="display-btn" data-display-mode="circles" aria-pressed="false" title="Show studio-lit, year-coloured spheres">Spheres</button>
         </div>
         <button id="feature-toggle" class="detail-analysis-toggle feature-toggle" type="button" aria-expanded="false" aria-controls="feature-panel">
           <span>Features</span>
@@ -35,31 +35,36 @@
           <span>Show axes</span>
         </button>
       </div>
-      <aside id="feature-panel" class="feature-panel" aria-label="Projection features" hidden>
-        <header class="feature-panel-head">
-          <div>
-            <p class="feature-panel-title">Features</p>
-            <p id="feature-selected-count" class="feature-panel-sub">0 of 0 columns</p>
-          </div>
-          <div class="feature-panel-actions">
-            <button id="feature-all" type="button" class="feature-text-btn">All</button>
-            <button id="feature-none" type="button" class="feature-text-btn">None</button>
-            <button id="feature-close" type="button" class="feature-close" aria-label="Close feature panel">×</button>
-          </div>
-        </header>
-        <div id="feature-chips" class="feature-chips" role="group" aria-label="Feature groups"></div>
-        <div id="feature-list" class="feature-list" role="group" aria-label="Numeric columns"></div>
-        <footer class="feature-panel-foot">
-          <p id="feature-hint" class="feature-hint"></p>
-          <button id="feature-apply" type="button" class="feature-apply">Apply features</button>
-        </footer>
-      </aside>
       <div id="analysis-axis-labels" class="analysis-axis-labels" aria-hidden="true" hidden>
         <span id="analysis-axis-x" class="analysis-axis-x">t-SNE 1</span>
         <span id="analysis-axis-y" class="analysis-axis-y">t-SNE 2</span>
         <span id="analysis-axis-z" class="analysis-axis-z">t-SNE 3</span>
       </div>
     </div>
+
+    <!-- The feature drawer lives outside #canvas-container so it can rise above
+         the fixed nav and HUD layers on mobile. -->
+    <div id="feature-backdrop" class="feature-panel-backdrop" aria-hidden="true" hidden></div>
+    <aside id="feature-panel" class="feature-panel" aria-label="Projection features" hidden>
+      <div class="feature-panel-grabber" aria-hidden="true"><span></span></div>
+      <header class="feature-panel-head">
+        <div>
+          <p class="feature-panel-title">Features</p>
+          <p id="feature-selected-count" class="feature-panel-sub">0 of 0 columns</p>
+        </div>
+        <div class="feature-panel-actions">
+          <button id="feature-all" type="button" class="feature-text-btn">All</button>
+          <button id="feature-none" type="button" class="feature-text-btn">None</button>
+          <button id="feature-close" type="button" class="feature-close" aria-label="Close feature panel">×</button>
+        </div>
+      </header>
+      <div id="feature-chips" class="feature-chips" role="group" aria-label="Feature groups"></div>
+      <div id="feature-list" class="feature-list" role="group" aria-label="Numeric columns"></div>
+      <footer class="feature-panel-foot">
+        <p id="feature-hint" class="feature-hint"></p>
+        <button id="feature-apply" type="button" class="feature-apply">Apply features</button>
+      </footer>
+    </aside>
 
     <section id="loading-screen" class="loading-screen" aria-label="Loading the gallery">
       <div class="loading-inner">
