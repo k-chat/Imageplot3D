@@ -12,6 +12,9 @@
   </head>
   <body class="intro-active">
     <div id="canvas-container">
+      <!-- Painted above the 3D canvas but below the axis labels and toolbar, so
+           the lower UI stays crisp in front of the white fade. -->
+      <div class="bottom-wash" aria-hidden="true"></div>
       <div id="analysis-toolbar" class="detail-analysis-toolbar" aria-label="Projection controls" hidden>
         <div id="axis-picker" class="axis-picker" aria-label="Scatter axes" hidden>
           <label class="axis-select">
@@ -127,7 +130,6 @@
     </section>
 
     <div class="top-wash" aria-hidden="true"></div>
-    <div class="bottom-wash" aria-hidden="true"></div>
 
     <header class="hud hud-top">
       <div class="brand">
