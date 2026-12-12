@@ -245,7 +245,8 @@ function computeUMAP(matrix) {
     }
   }
 
-  const points = computePCA(matrix).map(point => point.map(value => value * 0.12))
+  const pca = computePCA(matrix)
+  const points = pca.points.map(point => point.map(value => value * 0.12))
   const random = seededRandom(73)
   for (let iteration = 0; iteration < 100; iteration++) {
     const learningRate = 0.08 * (1 - iteration / 120)
