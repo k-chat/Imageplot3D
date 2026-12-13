@@ -7,6 +7,7 @@ import { projectRows } from './projections.js'
 import { createTextureStore } from './texture-store.js'
 import { createIntro } from './intro.js'
 import { getArtworkInfo } from './artworks.js'
+import TextAnimation from './text-animation.js'
 
 gsap.registerPlugin(Observer)
 
@@ -19,8 +20,28 @@ renderer.setPixelRatio(IS_MOBILE ? MOBILE_ZOOM : Math.min(devicePixelRatio, 2))
 renderer.setSize(window.innerWidth, window.innerHeight)
 document.getElementById('canvas-container').appendChild(renderer.domElement)
 
+// A white-to-paper gradient replaces the flat backdrop. As a screen-space
+// texture it stays fixed while the camera moves, keeping the field bright and
+// giving the depth-layered artworks a soft glow instead of a hard flat fill.
+function createBackdropTexture() {
+  const canvas = document.createElement('canvas')
+  canvas.width = 16
+  canvas.height = 1024
+  const context = canvas.getContext('2d')
+  const gradient = context.createLinearGradient(0, 0, 0, canvas.height)
+  gradient.addColorStop(0, '#ffffff')
+  gradient.addColorStop(0.52, '#fdfcf9')
+  gradient.addColorStop(1, '#f6f3ee')
+  context.fillStyle = gradient
+  context.fillRect(0, 0, canvas.width, canvas.height)
+
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  return texture
+}
+
 const scene = new THREE.Scene()
-scene.background = new THREE.Color(0xf6f3ee)
+scene.background = createBackdropTexture()
 scene.fog = new THREE.Fog(0xf6f3ee, 10, 42)
 
 // A soft studio environment gives the analysis spheres believable, high-end
@@ -1269,6 +1290,40 @@ async function init() {
   const camPos = { x: 0, y: 0, z: 0 }
   const scrollToggleBtn = document.getElementById('scroll-toggle')
   const periodButtons = document.getElementById('period-buttons')
+  const journeyStory = document.getElementById('journey-story')
+  const journeyStoryArtists = journeyStory
+    ? [...journeyStory.querySelectorAll('.journey-story-artist')]
+    : []
+  const storyTextAnimation = new TextAnimation()
+  // Keep gestures that land on the narrative (its reduced-motion fallback is
+  // scrollable) from also driving the journey camera.
+  if (journeyStory) {
+    for (const type of ['wheel', 'touchstart', 'touchmove']) {
+      journeyStory.addEventListener(type, event => event.stopPropagation(), { passive: true })
+    }
+  }
+  // The period buttons sit in the opposite bottom corner. Publish their
+  // measured width so the story can stop short of them even when the longest
+  // year label makes the button stack wider.
+  if (periodButtons) {
+    const syncPeriodButtonsWidth = () => {
+      const width = periodButtons.getBoundingClientRect().width
+      document.documentElement.style.setProperty(
+        '--period-buttons-width',
+        width > 0 ? `${Math.ceil(width)}px` : '0px'
+      )
+    }
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(syncPeriodButtonsWidth).observe(periodButtons)
+    }
+    syncPeriodButtonsWidth()
+  }
+  let storyCollectionKey = null
+  let storyActiveChapter = -1
+  let storyTargetChapter = -1
+  let storyPage = 0
+  let storyTimeline = null
+  let storyReady = false
   const analysisToolbar = document.getElementById('analysis-toolbar')
   const analysisAxesToggle = document.getElementById('analysis-show-axes')
   const analysisResetButton = document.getElementById('analysis-reset-view')
@@ -1307,6 +1362,149 @@ async function init() {
   let featurePanelOpen = false
   let settling = false
   let pendingBuild = null
+
+  // The story shows one chapter at a time. When the journey crosses into a new
+  // period, the current chapter's lines animate out and the next chapter's
+  // masked lines rise into place with a stagger.
+  function activeStoryArtist() {
+    return journeyStoryArtists.find(section => section.dataset.collection === collectionKey) || null
+  }
+
+  function storyChaptersFor(artist) {
+    return artist ? [...artist.querySelectorAll('.journey-chapter')] : []
+  }
+
+  // The chapter heading stays put while its paragraph pages through line
+  // chunks. The page is chosen from the scroll fraction inside the period.
+  function storyPageForProgress(pageCount, { hysteresis = false } = {}) {
+    if (pageCount <= 1) return 0
+    const progress = ((targetT % 1) + 1) % 1
+    const raw = progress * pageCount
+    let page = Math.floor(raw)
+
+    if (hysteresis) {
+      if (page > storyPage && raw - storyPage < 1.05) page = storyPage
+      else if (page < storyPage && storyPage - raw < 0.05) page = storyPage
+    }
+
+    return Math.max(0, Math.min(pageCount - 1, page))
+  }
+
+  function playStoryChapter(index, { direction = 1 } = {}) {
+    const artist = activeStoryArtist()
+    const chapters = storyChaptersFor(artist)
+    const next = chapters[index]
+    if (!next) return
+    if (index === storyTargetChapter && index === storyActiveChapter) return
+
+    storyTargetChapter = index
+    const previous = artist.querySelector('.journey-chapter.is-active')
+
+    if (storyTimeline) {
+      storyTimeline.kill()
+      storyTimeline = null
+    }
+
+    const reveal = () => {
+      chapters.forEach((chapter, chapterIndex) => {
+        chapter.classList.toggle('is-active', chapterIndex === index)
+      })
+      storyActiveChapter = index
+
+      const pageCount = storyTextAnimation.pageCount(next)
+      storyPage = storyPageForProgress(pageCount)
+      storyTextAnimation.reset(next, direction)
+      storyTextAnimation.animateIn(next, { page: storyPage, direction })
+    }
+
+    if (!previous || previous === next || !storyReady) {
+      reveal()
+      return
+    }
+
+    storyTimeline = storyTextAnimation.animateOut(previous, { direction })
+    storyTimeline.eventCallback('onComplete', () => {
+      storyTimeline = null
+      reveal()
+    })
+  }
+
+  function setStoryCollection(key, { chapter = 0 } = {}) {
+    if (!journeyStory) return
+    storyCollectionKey = key
+
+    let activeArtist = null
+    for (const section of journeyStoryArtists) {
+      const active = section.dataset.collection === key
+      section.classList.toggle('is-active', active)
+      if (active) activeArtist = section
+    }
+    if (!activeArtist) return
+
+    if (storyTimeline) {
+      storyTimeline.kill()
+      storyTimeline = null
+    }
+    storyTextAnimation.destroy()
+    storyActiveChapter = -1
+    storyTargetChapter = -1
+    storyPage = 0
+    storyReady = false
+
+    // Wait for the artist section to be laid out and the webfont to load before
+    // SplitText measures the paragraphs, otherwise the line breaks are wrong.
+    requestAnimationFrame(() => {
+      const start = () => {
+        if (storyCollectionKey !== key) return
+        storyTextAnimation.init(activeArtist)
+        storyReady = true
+        playStoryChapter(chapter, { direction: 1 })
+      }
+
+      if (document.fonts?.status === 'loaded') start()
+      else if (document.fonts?.ready) document.fonts.ready.then(start).catch(start)
+      else start()
+    })
+  }
+
+  function updateJourneyStory() {
+    if (!storyReady) return
+    if (currentPathIndex !== storyTargetChapter) {
+      const direction = currentPathIndex > storyActiveChapter ? 1 : -1
+      playStoryChapter(currentPathIndex, { direction })
+      return
+    }
+
+    // Wait until the chapter transition has revealed the new heading.
+    if (storyActiveChapter !== currentPathIndex) return
+
+    const artist = activeStoryArtist()
+    const chapter = artist?.querySelector('.journey-chapter.is-active')
+    if (!chapter) return
+
+    const pageCount = storyTextAnimation.pageCount(chapter)
+    if (pageCount <= 1) return
+
+    const page = storyPageForProgress(pageCount, { hysteresis: true })
+    if (page === storyPage) return
+
+    const direction = page > storyPage ? 1 : -1
+    storyPage = page
+    storyTextAnimation.setPage(chapter, page, { direction })
+  }
+
+  // Line breaks depend on the story width, so rebuild the split text after a
+  // width change (for example, a phone rotation).
+  let storyResizeTimer = 0
+  let storyViewportWidth = window.innerWidth
+  window.addEventListener('resize', () => {
+    if (!storyReady || window.innerWidth === storyViewportWidth) return
+    storyViewportWidth = window.innerWidth
+    window.clearTimeout(storyResizeTimer)
+    storyResizeTimer = window.setTimeout(() => {
+      setStoryCollection(collectionKey, { chapter: currentPathIndex })
+    }, 160)
+  })
 
   const yearExtent = {}
   for (const [key, items] of Object.entries(collectionRows)) {
@@ -2413,10 +2611,10 @@ async function init() {
     gsap.to(analysisTarget, { x: 0, y: 0, z: 0, duration: 0.65, ease: 'power2.out' })
   }
 
-  function moveCameraToPathStart() {
-    targetT = 0
-    journeyRound = 0
-    setCamT(0)
+  function moveCameraToPathStart(startT = currentPathIndex) {
+    targetT = startT
+    journeyRound = startT
+    setCamT(startT)
     const position = curve.getPoint(0)
     gsap.killTweensOf(camPos)
     gsap.to(camPos, {
@@ -2558,6 +2756,7 @@ duration: 1.8,
     currentPathIndex = 0
     curve = buildCurve(pathRaws[0])
     focusTGate = (FOCUS_DIST * 1.5) / curve.getLength()
+    setStoryCollection(key)
     updateAxisOptions()
     renderFeaturePanel()
 
@@ -2580,6 +2779,7 @@ duration: 1.8,
   renderFeaturePanel()
   renderPeriodButtons()
   buildPlanesForPeriod(0, { animate: false })
+  setStoryCollection(collectionKey)
   if (selectedIntroCollection !== collectionKey) {
     selectCollection(selectedIntroCollection)
   }
@@ -2991,6 +3191,8 @@ duration: 1.8,
         const inFocus = distanceT < focusTGate && dz < Z_GATE && distanceXY < FOCUS_DIST
         plane.userData.setScale(inFocus ? computeFocusScale(distanceXY, FOCUS_DIST, MAX_SCALE) : 1)
       }
+
+      updateJourneyStory()
     } else {
       const cosPitch = Math.cos(viewPitch)
       camera.position.set(

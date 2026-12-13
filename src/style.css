@@ -607,6 +607,104 @@ body.intro-active canvas:active {
   background: transparent;
 }
 
+/* ── Journey narrative ──────────────────────────────────────────────────── */
+/* One chapter at a time, anchored bottom-left. GSAP SplitText breaks each
+   paragraph into masked lines; the heading stays while the paragraph pages
+   through a fixed window of lines, and a new period swaps both. */
+.journey-story {
+  position: fixed;
+  z-index: 2;
+  top: auto;
+  left: 1.5rem;
+  bottom: 1.5rem;
+  width: min(34rem, calc(50vw - 7rem));
+  transform: none;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.6s ease, visibility 0.6s;
+}
+
+body.journey-active:not(.analysis-active) .journey-story {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* A white-centred halo keeps the type readable over the artworks. It feathers
+   out to nothing before the panel edges, so the story has no visible card or
+   container boundary against the page. */
+.journey-story::before {
+  content: '';
+  position: absolute;
+  inset: -2.25rem -2.75rem;
+  z-index: -1;
+  background: radial-gradient(
+    ellipse 58% 66% at 42% 52%,
+    rgba(255, 255, 255, 0.98) 0%,
+    rgba(255, 255, 255, 0.92) 42%,
+    rgba(255, 255, 255, 0.56) 70%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  filter: blur(5px);
+  pointer-events: none;
+}
+
+.journey-story-viewport {
+  position: relative;
+  height: auto;
+  overflow: visible;
+}
+
+.journey-story-stream {
+  padding: 0;
+}
+
+.journey-story-artist {
+  display: none;
+}
+
+/* Chapters share one grid cell so SplitText can measure every chapter while
+   only the active one is visible; the panel therefore keeps a stable height. */
+.journey-story-artist.is-active {
+  display: grid;
+}
+
+.journey-chapter {
+  grid-area: 1 / 1;
+  visibility: hidden;
+  opacity: 0;
+}
+
+.journey-chapter.is-active {
+  visibility: visible;
+  opacity: 1;
+}
+
+.journey-chapter h2 {
+  margin: 0 0 0.6rem;
+  color: var(--ink);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+
+.journey-chapter p {
+  position: relative;
+  max-width: none;
+  margin: 0;
+  color: #3f3d3a;
+  font-size: 0.94rem;
+  font-weight: 300;
+  line-height: 1.68;
+  letter-spacing: 0.005em;
+}
+
+.journey-chapter + .journey-chapter {
+  margin-top: 0;
+}
+
 .projection-note {
   max-width: min(28rem, calc(100vw - 3rem));
   margin: 0;
@@ -712,7 +810,8 @@ body.intro-active canvas:active {
   border-radius: 8px;
   padding: 0.6rem 0.4rem;
   bottom: 1.5rem;
-  left: 1.5rem;
+  right: 1.5rem;
+  left: auto;
   gap: 2px;
   z-index: 3;
   pointer-events: auto;
@@ -849,6 +948,46 @@ body.intro-active canvas:active {
     white-space: nowrap;
   }
 
+  /* The line window sits in the left corner while the period buttons keep
+     the right corner. The buttons' measured width (set by main.js) and a 0.75rem
+     gap are reserved so the two never overlap on a phone. */
+  .journey-story {
+    top: auto;
+    left: max(0.75rem, env(safe-area-inset-left));
+    right: auto;
+    bottom: max(4.5rem, calc(env(safe-area-inset-bottom) + 3.5rem));
+    width: min(22rem, calc(100vw - var(--period-buttons-width, 10.8rem) - 2.25rem));
+    pointer-events: none;
+  }
+
+  .journey-story::before {
+    inset: -1.35rem -1rem;
+  }
+
+  .journey-story-viewport {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .journey-story-stream {
+    padding: 0;
+  }
+
+  .journey-chapter h2 {
+    font-size: 0.6rem;
+    letter-spacing: 0.1em;
+  }
+
+  .journey-chapter p {
+    font-size: 0.84rem;
+    line-height: 1.6;
+  }
+
+  .journey-chapter + .journey-chapter {
+    margin-top: 0;
+  }
+
   .projection-note {
     max-width: min(21rem, calc(100vw - 1.5rem));
     font-size: 0.62rem;
@@ -860,7 +999,8 @@ body.intro-active canvas:active {
   }
 
   .btns-container {
-    left: 0.75rem;
+    left: auto;
+    right: 0.75rem;
     bottom: 4.5rem;
     padding: 0.4rem 0.25rem;
   }
@@ -871,6 +1011,39 @@ body.intro-active canvas:active {
   }
   .scroll-toggle {
     bottom: 1rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .journey-chapter p {
+    font-size: 0.8rem;
+  }
+}
+
+/* With reduced motion the paragraphs are never split into a line window, so
+   phones get a short scrollable panel instead of one taller than the screen. */
+@media (max-width: 700px) and (prefers-reduced-motion: reduce) {
+  .journey-story {
+    pointer-events: auto;
+  }
+
+  .journey-story-viewport {
+    max-height: min(10rem, 32vh);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .journey-story-viewport::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* On very short landscape screens the header and controls already fill the
+   viewport; the narrative would crowd them out. */
+@media (max-height: 540px) {
+  .journey-story {
+    display: none;
   }
 }
 
@@ -910,7 +1083,8 @@ body.intro-active canvas:active {
   }
 
   .btns-container {
-    left: max(0.75rem, env(safe-area-inset-left));
+    left: auto;
+    right: max(0.75rem, env(safe-area-inset-right));
     bottom: max(4.5rem, calc(env(safe-area-inset-bottom) + 3.5rem));
   }
 
@@ -931,6 +1105,15 @@ body.intro-active canvas:active {
 
   .intro-enter {
     bottom: max(1.25rem, env(safe-area-inset-bottom));
+  }
+}
+
+/* Touch tablets keep the bottom-left corner layout; the narrow-screen rule
+   above already lifts the narrative clear of the bottom controls. */
+@media (pointer: coarse) and (min-width: 701px) {
+  .journey-story {
+    left: max(1.5rem, env(safe-area-inset-left));
+    bottom: max(1.5rem, env(safe-area-inset-bottom));
   }
 }
 
