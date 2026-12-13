@@ -1302,27 +1302,22 @@ async function init() {
       journeyStory.addEventListener(type, event => event.stopPropagation(), { passive: true })
     }
   }
-  // Publish the period buttons' measured size: on mobile the story sits
-  // directly above the button stack, so it needs the stack's height to clear
-  // it (the height differs between collections). Width is published too for
-  // any layout that still reserves space beside the stack.
-  function syncPeriodButtonsSize() {
+  // The period buttons sit in the opposite bottom corner. Publish their
+  // measured width so the story (left-bottom on mobile) can stop short of
+  // them even when the longest year label makes the button stack wider.
+  function syncPeriodButtonsWidth() {
     if (!periodButtons) return
-    const rect = periodButtons.getBoundingClientRect()
+    const width = periodButtons.getBoundingClientRect().width
     document.documentElement.style.setProperty(
       '--period-buttons-width',
-      rect.width > 0 ? `${Math.ceil(rect.width)}px` : '0px'
-    )
-    document.documentElement.style.setProperty(
-      '--period-buttons-height',
-      rect.height > 0 ? `${Math.ceil(rect.height)}px` : '0px'
+      width > 0 ? `${Math.ceil(width)}px` : '0px'
     )
   }
 
   if (periodButtons && typeof ResizeObserver !== 'undefined') {
-    new ResizeObserver(syncPeriodButtonsSize).observe(periodButtons)
+    new ResizeObserver(syncPeriodButtonsWidth).observe(periodButtons)
   }
-  syncPeriodButtonsSize()
+  syncPeriodButtonsWidth()
   let storyCollectionKey = null
   let storyActiveChapter = -1
   let storyTargetChapter = -1
@@ -2246,7 +2241,7 @@ async function init() {
     // Refresh the reserved width before the story measures its lines: Mondrian
     // labels are wider than Van Gogh's, and measuring against the old width
     // would wrap already-split lines inside their masks.
-    syncPeriodButtonsSize()
+    syncPeriodButtonsWidth()
   }
 
   function fadePlaneMaterials(plane, opacity, duration = 0.45, delay = 0) {
