@@ -948,15 +948,22 @@ body.journey-active:not(.analysis-active) .journey-story {
     white-space: nowrap;
   }
 
-  /* The line window sits in the left corner while the period buttons keep
-     the right corner. The buttons' measured width (set by main.js) and a 0.75rem
-     gap are reserved so the two never overlap on a phone. */
+  /* The line window spans the full width above the period buttons instead of
+     sharing their row: beside the stack the story was squeezed to ~10rem,
+     and its width changed whenever a collection's button labels got wider
+     (Van Gogh -> Mondrian), so lines split at one width rewrapped and
+     overlapped at the other. Full width keeps the measure stable across
+     collections; the stack's measured height (set by main.js) lifts the
+     story clear of the buttons below it. */
   .journey-story {
     top: auto;
     left: max(0.75rem, env(safe-area-inset-left));
-    right: auto;
-    bottom: max(4.5rem, calc(env(safe-area-inset-bottom) + 3.5rem));
-    width: min(22rem, calc(100vw - var(--period-buttons-width, 10.8rem) - 2.25rem));
+    right: max(0.75rem, env(safe-area-inset-right));
+    bottom: calc(
+      max(4.5rem, calc(env(safe-area-inset-bottom) + 3.5rem)) +
+      var(--period-buttons-height, 10rem) + 0.75rem
+    );
+    width: auto;
     pointer-events: none;
   }
 

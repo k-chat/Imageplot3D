@@ -1302,28 +1302,34 @@ async function init() {
       journeyStory.addEventListener(type, event => event.stopPropagation(), { passive: true })
     }
   }
-  // The period buttons sit in the opposite bottom corner. Publish their
-  // measured width so the story can stop short of them even when the longest
-  // year label makes the button stack wider.
-  if (periodButtons) {
-    const syncPeriodButtonsWidth = () => {
-      const width = periodButtons.getBoundingClientRect().width
-      document.documentElement.style.setProperty(
-        '--period-buttons-width',
-        width > 0 ? `${Math.ceil(width)}px` : '0px'
-      )
-    }
-    if (typeof ResizeObserver !== 'undefined') {
-      new ResizeObserver(syncPeriodButtonsWidth).observe(periodButtons)
-    }
-    syncPeriodButtonsWidth()
+  // Publish the period buttons' measured size: on mobile the story sits
+  // directly above the button stack, so it needs the stack's height to clear
+  // it (the height differs between collections). Width is published too for
+  // any layout that still reserves space beside the stack.
+  function syncPeriodButtonsSize() {
+    if (!periodButtons) return
+    const rect = periodButtons.getBoundingClientRect()
+    document.documentElement.style.setProperty(
+      '--period-buttons-width',
+      rect.width > 0 ? `${Math.ceil(rect.width)}px` : '0px'
+    )
+    document.documentElement.style.setProperty(
+      '--period-buttons-height',
+      rect.height > 0 ? `${Math.ceil(rect.height)}px` : '0px'
+    )
   }
+
+  if (periodButtons && typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(syncPeriodButtonsSize).observe(periodButtons)
+  }
+  syncPeriodButtonsSize()
   let storyCollectionKey = null
   let storyActiveChapter = -1
   let storyTargetChapter = -1
   let storyPage = 0
   let storyTimeline = null
   let storyReady = false
+  let storyWidth = 0
   const analysisToolbar = document.getElementById('analysis-toolbar')
   const analysisAxesToggle = document.getElementById('analysis-show-axes')
   const analysisResetButton = document.getElementById('analysis-reset-view')
@@ -1458,6 +1464,7 @@ async function init() {
         if (storyCollectionKey !== key) return
         storyTextAnimation.init(activeArtist)
         storyReady = true
+        storyWidth = journeyStory.getBoundingClientRect().width
         playStoryChapter(chapter, { direction: 1 })
       }
 
@@ -1494,17 +1501,35 @@ async function init() {
   }
 
   // Line breaks depend on the story width, so rebuild the split text after a
-  // width change (for example, a phone rotation).
+  // width change: a phone rotation, or a wider period-button stack on mobile.
   let storyResizeTimer = 0
   let storyViewportWidth = window.innerWidth
-  window.addEventListener('resize', () => {
-    if (!storyReady || window.innerWidth === storyViewportWidth) return
-    storyViewportWidth = window.innerWidth
+
+  function rebuildStoryForWidth() {
     window.clearTimeout(storyResizeTimer)
     storyResizeTimer = window.setTimeout(() => {
       setStoryCollection(collectionKey, { chapter: currentPathIndex })
     }, 160)
+  }
+
+  window.addEventListener('resize', () => {
+    if (!storyReady || window.innerWidth === storyViewportWidth) return
+    storyViewportWidth = window.innerWidth
+    rebuildStoryForWidth()
   })
+
+  if (journeyStory && typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(entries => {
+      const width = entries[0].contentRect.width
+      if (!storyReady) {
+        storyWidth = width
+        return
+      }
+      if (Math.abs(width - storyWidth) < 0.5) return
+      storyWidth = width
+      rebuildStoryForWidth()
+    }).observe(journeyStory)
+  }
 
   const yearExtent = {}
   for (const [key, items] of Object.entries(collectionRows)) {
@@ -2217,6 +2242,11 @@ async function init() {
 
       periodButtons.appendChild(button)
     })
+
+    // Refresh the reserved width before the story measures its lines: Mondrian
+    // labels are wider than Van Gogh's, and measuring against the old width
+    // would wrap already-split lines inside their masks.
+    syncPeriodButtonsSize()
   }
 
   function fadePlaneMaterials(plane, opacity, duration = 0.45, delay = 0) {
@@ -2756,7 +2786,6 @@ duration: 1.8,
     currentPathIndex = 0
     curve = buildCurve(pathRaws[0])
     focusTGate = (FOCUS_DIST * 1.5) / curve.getLength()
-    setStoryCollection(key)
     updateAxisOptions()
     renderFeaturePanel()
 
@@ -2767,6 +2796,9 @@ duration: 1.8,
     })
     updateArtistHud()
     renderPeriodButtons()
+    // Measure the new period buttons before SplitText measures the story, so
+    // the panel width already reflects the new collection's button stack.
+    setStoryCollection(key)
     selectViewMode(viewMode)
   }
 
@@ -3027,7 +3059,12 @@ duration: 1.8,
 
       if (viewMode === 'journey') {
         if (autoScroll) return
-        targetT += self.deltaY * SENSITIVITY
+        // Touch/pointer drags report finger movement, so a swipe up (the
+        // natural "scroll forward" gesture on mobile) yields a negative
+        // deltaY. Invert those so swiping up travels forward like a wheel
+        // scrolling down does; wheel deltas keep their sign.
+        const journeyDeltaY = self.event?.type === 'wheel' ? self.deltaY : -self.deltaY
+        targetT += journeyDeltaY * SENSITIVITY
         setCamT(targetT)
       } else if (self.event?.type === 'wheel') {
         if (analysisCamTween) {
