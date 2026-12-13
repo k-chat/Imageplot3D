@@ -13,6 +13,18 @@ gsap.registerPlugin(Observer)
 
 const IS_MOBILE = window.matchMedia('(max-width: 900px), (pointer: coarse)').matches
 const MOBILE_ZOOM = 0.75
+// Fail with a message instead of an endless loading spinner on browsers
+// without WebGL2 (three.js requires it); the renderer is created below at
+// module scope, before init()'s error handling can catch anything.
+if (!window.WebGL2RenderingContext) {
+  document.getElementById('loading-screen')?.classList.add('is-hidden')
+  const message = document.getElementById('app-error')
+  if (message) {
+    message.textContent = 'WebGL is not available in this browser, so the 3D view cannot start. Try a recent version of Chrome, Edge, Firefox, or Safari.'
+    message.hidden = false
+  }
+  throw new Error('WebGL2 is not available in this browser.')
+}
 const renderer = new THREE.WebGLRenderer({ antialias: !IS_MOBILE, powerPreference: 'high-performance' })
 // On mobile, render at 75% scale: the view appears zoomed out and the GPU does
 // noticeably less work, which keeps the 3D field smooth on phones.
@@ -824,9 +836,13 @@ async function init() {
   const textureStore = createTextureStore({
     maxConcurrent: isMobile ? 4 : 8,
     anisotropy: Math.min(isMobile ? 4 : 8, renderer.capabilities.getMaxAnisotropy()),
-    // Cap decoded textures so mobile GPUs don't run out of memory. A single
-    // period is well under this, so the active view is never evicted mid-use.
-    maxTextures: isMobile ? 320 : 1024,
+    // Cap decoded textures so mobile GPUs don't run out of memory; the
+    // least-recently-used entries are evicted and re-requested when they
+    // come back into view. Mobile also downscales decoded images to 512px --
+    // at native size a few hundred artworks would exceed a phone's texture
+    // memory and lose the WebGL context, blanking the whole view.
+    maxTextures: isMobile ? 192 : 1024,
+    maxTextureSize: isMobile ? 512 : 0,
   })
 
   let selectedIntroCollection = 'vangogh'
@@ -1305,17 +1321,31 @@ async function init() {
   // The period buttons sit in the opposite bottom corner. Publish their
   // measured width so the story (left-bottom on mobile) can stop short of
   // them even when the longest year label makes the button stack wider.
+  let periodButtonsWidthValue = null
   function syncPeriodButtonsWidth() {
     if (!periodButtons) return
     const width = periodButtons.getBoundingClientRect().width
-    document.documentElement.style.setProperty(
-      '--period-buttons-width',
-      width > 0 ? `${Math.ceil(width)}px` : '0px'
-    )
+    const value = width > 0 ? `${Math.ceil(width)}px` : '0px'
+    if (value === periodButtonsWidthValue) return
+    periodButtonsWidthValue = value
+    document.documentElement.style.setProperty('--period-buttons-width', value)
   }
 
+  // Defer observer-driven writes to the next frame: setting the width var
+  // resizes the journey story, and resizing an observed element from inside
+  // ResizeObserver delivery leaves its notification undelivered, which
+  // Chrome reports as "ResizeObserver loop completed with undelivered
+  // notifications". Direct calls (initial + renderPeriodButtons) stay
+  // synchronous so SplitText always measures against the live width.
+  let periodButtonsSyncFrame = 0
   if (periodButtons && typeof ResizeObserver !== 'undefined') {
-    new ResizeObserver(syncPeriodButtonsWidth).observe(periodButtons)
+    new ResizeObserver(() => {
+      if (periodButtonsSyncFrame) return
+      periodButtonsSyncFrame = requestAnimationFrame(() => {
+        periodButtonsSyncFrame = 0
+        syncPeriodButtonsWidth()
+      })
+    }).observe(periodButtons)
   }
   syncPeriodButtonsWidth()
   let storyCollectionKey = null
@@ -1571,19 +1601,36 @@ async function init() {
 
   // The mobile toolbar wraps to two rows; let the bottom-right note and reset
   // sit above its measured height instead of a hard-coded guess.
+  let analysisToolbarHeightValue = null
   function syncAnalysisToolbarInset() {
     if (!analysisToolbar || analysisToolbar.hidden) {
-      document.documentElement.style.removeProperty('--analysis-toolbar-height')
+      if (analysisToolbarHeightValue !== null) {
+        analysisToolbarHeightValue = null
+        document.documentElement.style.removeProperty('--analysis-toolbar-height')
+      }
       return
     }
     const height = Math.ceil(analysisToolbar.getBoundingClientRect().height)
     if (height > 0) {
-      document.documentElement.style.setProperty('--analysis-toolbar-height', `${height}px`)
+      const value = `${height}px`
+      if (value === analysisToolbarHeightValue) return
+      analysisToolbarHeightValue = value
+      document.documentElement.style.setProperty('--analysis-toolbar-height', value)
     }
   }
 
+  // Same deferral as the period-buttons observer: writing the inset var from
+  // inside ResizeObserver delivery can leave other notifications undelivered
+  // and surface the ResizeObserver loop error.
+  let analysisToolbarSyncFrame = 0
   if (typeof ResizeObserver !== 'undefined' && analysisToolbar) {
-    new ResizeObserver(syncAnalysisToolbarInset).observe(analysisToolbar)
+    new ResizeObserver(() => {
+      if (analysisToolbarSyncFrame) return
+      analysisToolbarSyncFrame = requestAnimationFrame(() => {
+        analysisToolbarSyncFrame = 0
+        syncAnalysisToolbarInset()
+      })
+    }).observe(analysisToolbar)
   }
   window.addEventListener('resize', syncAnalysisToolbarInset)
 
@@ -3335,6 +3382,9 @@ duration: 1.8,
   window.addEventListener('pageshow', () => setPaused(document.hidden))
   window.addEventListener('error', event => {
     if (paused) return
+    // Observers defer their writes (see above), so a stray ResizeObserver
+    // loop report must never be surfaced as a fatal app error.
+    if (event.message?.includes('ResizeObserver loop')) return
     console.error('Uncaught error', event.error)
     const message = document.getElementById('app-error')
     if (message) {

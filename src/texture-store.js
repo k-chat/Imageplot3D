@@ -5,7 +5,7 @@ import * as THREE from 'three'
  * instances. The intro and the journey both read from the same store, so an
  * artwork only ever travels over the network once.
  */
-export function createTextureStore({ maxConcurrent = 6, anisotropy = 4, maxTextures = 512 } = {}) {
+export function createTextureStore({ maxConcurrent = 6, anisotropy = 4, maxTextures = 512, maxTextureSize = 0 } = {}) {
   const imageLoader = new THREE.ImageLoader()
   const entries = new Map()
   const queue = []
@@ -16,6 +16,30 @@ export function createTextureStore({ maxConcurrent = 6, anisotropy = 4, maxTextu
   let active = 0
   let loadedCount = 0
   let failedCount = 0
+
+  // Cap the decoded size when requested (used on mobile): a 770x1120 source
+  // artwork decodes to ~3.4MB of GPU memory, and a few hundred of those can
+  // exhaust a phone's texture budget and lose the WebGL context. Paintings
+  // render small on phone screens, so downscaling to the cap is invisible.
+  function fitTextureImage(image) {
+    if (!(maxTextureSize > 0)) return image
+    const width = image.naturalWidth || image.width
+    const height = image.naturalHeight || image.height
+    if (!width || !height || Math.max(width, height) <= maxTextureSize) return image
+    try {
+      const scale = maxTextureSize / Math.max(width, height)
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.round(width * scale))
+      canvas.height = Math.max(1, Math.round(height * scale))
+      const context = canvas.getContext('2d')
+      context.imageSmoothingEnabled = true
+      context.imageSmoothingQuality = 'high'
+      context.drawImage(image, 0, 0, canvas.width, canvas.height)
+      return canvas
+    } catch {
+      return image
+    }
+  }
 
   function touch(url) {
     const index = loadOrder.indexOf(url)
@@ -58,7 +82,7 @@ export function createTextureStore({ maxConcurrent = 6, anisotropy = 4, maxTextu
         image => {
           active -= 1
           loadedCount += 1
-          entry.texture.image = image
+          entry.texture.image = fitTextureImage(image)
           entry.texture.needsUpdate = true
           entry.state = 'loaded'
           touch(job.url)

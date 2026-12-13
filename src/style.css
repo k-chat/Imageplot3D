@@ -1999,11 +1999,13 @@ body.journey-active:not(.analysis-active) .journey-story {
   transform-origin: left center;
 }
 
+/* Y and Z both run up the left edge, Z in a parallel column just inside Y
+   so the two labels sit side by side instead of overlapping. */
 .analysis-axis-z {
   position: absolute;
   top: 53%;
-  right: 1rem;
-  transform: translateY(-50%) rotate(90deg);
+  left: 2.35rem;
+  transform: translateY(-50%) rotate(-90deg);
   transform-origin: left center;
 }
 
